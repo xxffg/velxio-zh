@@ -1,0 +1,33 @@
+# 中文前端 + 上游官方镜像（含 ESP32 QEMU / ESP-IDF）
+#
+# 只替换 /usr/share/nginx/html 里的前端产物，后端、QEMU、ESP-IDF、arduino-cli
+# 全部沿用 ghcr.io/davidmonterocrespo24/velxio:master。
+# 构建前工作区里的 frontend/ 已经跑过 tools/apply-zh.mjs。
+FROM node:20-bookworm AS frontend-builder
+
+WORKDIR /app
+
+COPY frontend/ frontend/
+COPY scripts/ scripts/
+
+WORKDIR /app/frontend
+
+# npm 11：node:20 自带的 npm 10.8 在从零解析这棵依赖树时会崩
+RUN npm install -g npm@11 --no-audit --no-fund \
+ && rm -f package-lock.json \
+ && npm install --include=optional \
+ && npm run build:docker
+
+FROM ghcr.io/davidmonterocrespo24/velxio:master
+
+LABEL org.opencontainers.image.title="Velxio 中文版" \
+      org.opencontainers.image.description="非官方简体中文构建：前端替换为中文，后端与 ESP32 QEMU 来自上游官方镜像" \
+      org.opencontainers.image.source="https://github.com/davidmonterocrespo24/velxio" \
+      org.opencontainers.image.licenses="AGPL-3.0"
+
+# 清掉官方镜像里的英文前端，换成中文构建
+RUN rm -rf /usr/share/nginx/html/*
+
+COPY --from=frontend-builder /app/frontend/dist/ /usr/share/nginx/html/
+
+EXPOSE 80

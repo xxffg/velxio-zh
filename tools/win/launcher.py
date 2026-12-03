@@ -25,6 +25,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
+# Windows 控制台默认是 cp1252/cp936，打印中文会 UnicodeEncodeError。
+# 统一把标准输出/错误改成 UTF-8；Electron 那边也按 UTF-8 解码。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 
 def _bootstrap_env() -> None:
     """在 import 后端之前把运行环境定好。"""
@@ -34,11 +42,16 @@ def _bootstrap_env() -> None:
     cli_dir = HERE / "arduino-cli"
     if cli_dir.is_dir():
         os.environ["PATH"] = str(cli_dir) + os.pathsep + os.environ.get("PATH", "")
-    # arduino-cli 的数据目录默认放在用户目录（main.js 会显式传，单独运行时用这个兜底）
-    base = Path(os.environ.get("VELXIO_ZH_DATA") or (Path(os.environ.get("LOCALAPPDATA", HERE)) / "velxio-zh"))
-    os.environ.setdefault("ARDUINO_DIRECTORIES_DATA", str(base / "arduino-data"))
-    os.environ.setdefault("ARDUINO_DIRECTORIES_USER", str(base / "arduino-user"))
-    os.environ.setdefault("ARDUINO_DIRECTORIES_DOWNLOADS", str(base / "arduino-downloads"))
+    # arduino-cli 的数据目录：优先用随包的内核（自检 / 直接运行），否则用户目录
+    bundled = HERE / "arduino-data"
+    if (bundled / "packages").is_dir():
+        default_data = bundled
+    else:
+        base = Path(os.environ.get("VELXIO_ZH_DATA") or (Path(os.environ.get("LOCALAPPDATA", HERE)) / "velxio-zh"))
+        default_data = base / "arduino-data"
+    os.environ.setdefault("ARDUINO_DIRECTORIES_DATA", str(default_data))
+    os.environ.setdefault("ARDUINO_DIRECTORIES_USER", str(default_data.parent / "arduino-user"))
+    os.environ.setdefault("ARDUINO_DIRECTORIES_DOWNLOADS", str(default_data.parent / "arduino-downloads"))
     sys.path.insert(0, str(HERE / "backend"))
 
 

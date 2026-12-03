@@ -43,7 +43,23 @@ Velxio-<版本>-zh-Windows-x64-Setup.exe
 
 **为什么 ESP32 不行**：上游把 ESP32 的 QEMU 运行时放在 velxio.dev 的授权接口后面，
 只提供 Linux 的 `libqemu-xtensa.so` / `libqemu-riscv32.so`。Windows 版不包含这些文件，
-也不会绕过授权。想在 Windows 上跑 ESP32，可以用官方 Docker 镜像 + WSL2，或直接开 <https://velxio.dev>。
+也不会绕过授权。
+
+### 想要 ESP32？装 Docker 版（中文界面，同样自动构建）
+
+同一个仓库还有一条 `zh-docker` 流水线，产出中文界面的 Linux 镜像，里面是**完整的上游运行时**
+（ESP32 的 QEMU + ESP-IDF、arduino-cli、STM32 编译链）。Windows 上用 Docker Desktop/WSL2 跑：
+
+1. 装 [Docker Desktop](https://www.docker.com/products/docker-desktop/)（WSL2 后端）。
+2. 双击 `tools\win\start-docker.cmd`。
+3. 脚本会拉 `ghcr.io/xxffg/velxio-zh:latest`、起容器、等就绪、打开 <http://localhost:3080>。
+
+首次启动容器要装 Arduino 内核，可能要几分钟；数据、内核、ccache 都在命名卷里，之后重启很快。
+停止：`tools\win\start-docker.cmd -Stop`。
+
+- 这个镜像基于上游官方镜像换中文前端，**ESP32 可用**；STM32/树莓派 Linux 仍然受上游授权限制（镜像里没有 `libqemu-arm`）。
+- 想版本完全对齐（而不是“官方最新镜像 + 我们的前端”），给仓库加一个 `VELXIO_LICENSE_KEY` secret
+  （[免费 personal key](https://velxio.dev/license/signup)），流水线会自动改成从源码全量构建。
 
 ---
 
@@ -54,15 +70,21 @@ Velxio-<版本>-zh-Windows-x64-Setup.exe
 ```
 zh/                      汉化资产（唯一事实来源）
 ├── locale-zh-cn.patch.json   中文补丁：缺的键、译错的键
-├── state.json                上次成功构建的上游 sha
+├── state.json                上次成功构建的 Windows 包对应的上游 sha
+├── docker-state.json         上次成功构建的 Docker 镜像对应的上游 sha
+├── ui-zh.png                 中文界面截图
 └── 维护手册.md
 tools/                   构建与汉化工具
 ├── apply-zh.mjs             应用补丁 + 把默认语言切成 zh-cn
 ├── check-zh.mjs             汉化门禁（覆盖率 / 占位符 / 默认语言）
 ├── translate-zh.mjs         用 DeepSeek 补译上游新增文案（可选）
+├── docker/Dockerfile.zh     中文前端 + 官方镜像（ESP32 可用）
 └── win/                     Windows 打包（Electron + Python + arduino-cli）
+    ├── start-docker.cmd     双击启动 Docker 中文版
+    └── ...
 .github/workflows/
-└── zh-windows-release.yml   每 15 天跑一次的流水线
+├── zh-windows-release.yml   每 15 天：Windows 安装包
+└── zh-docker.yml            每 15 天：中文 Docker 镜像（ESP32）
 README-zh.md             本文件
 ```
 
