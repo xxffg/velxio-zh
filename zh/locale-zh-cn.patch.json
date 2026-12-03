@@ -1,0 +1,129 @@
+{
+  "locale": "zh-cn",
+  "defaultLocale": "zh-cn",
+  "note": "由 velxio-zh 维护。apply-zh.mjs 把这里的内容深合并进 frontend/src/i18n/locales/zh-cn/<file>，上游文件本身不改。新增条目只需追加，键名与上游 en 完全一致。",
+  "files": {
+    "common.json": {
+      "landing": {
+        "pricing": {
+          "tiers": {
+            "free": {
+              "name": "免费"
+            }
+          }
+        }
+      }
+    },
+    "common2.json": {
+      "editor": {
+        "canvas": {
+          "addNodeHere": "在此添加节点",
+          "probeWire": "添加到示波器",
+          "probeNothing": "这条导线还没有示波器能读取的信号。把它接到开发板引脚，或运行电路让求解器报出电压。"
+        },
+        "componentPicker": {
+          "categoriesTree": "元件分类",
+          "recentlyUsed": "最近使用",
+          "searchResults": "搜索结果",
+          "searchChip": "搜索"
+        },
+        "compileProgress": {
+          "compiling": "正在编译 {{board}}…",
+          "compilingBoards_one": "正在编译 {{count}} 块开发板…",
+          "compilingBoards_other": "正在编译 {{count}} 块开发板…",
+          "queued": "正在等待编译位…",
+          "queuedHint": "编译已排队，会自动开始，不会被取消。",
+          "preparing": "正在准备编译…",
+          "done": "编译成功",
+          "failed": "编译失败",
+          "serverLoad": "编译服务器负载",
+          "load": {
+            "low": "空闲",
+            "moderate": "一般",
+            "high": "繁忙",
+            "peak": "非常繁忙"
+          },
+          "priority": "优先编译",
+          "showOutput": "显示输出",
+          "hide": "隐藏（编译继续）"
+        },
+        "newProject": {
+          "title": "新建项目",
+          "subtitle": "选择空白工作区，或带 Blink 示例的开发板。当前工作区的内容会被整体替换。",
+          "blankTitle": "空白项目",
+          "blankDesc": "空工作区 — 自己添加开发板和元件",
+          "cancel": "取消"
+        },
+        "menu": {
+          "account": "账户",
+          "appearance": "外观",
+          "themeDark": "深色",
+          "themeLight": "浅色",
+          "themeSystem": "跟随系统"
+        },
+        "toolbar": {
+          "themeToLight": "切换到浅色主题",
+          "themeToDark": "切换到深色主题"
+        },
+        "inspector": {
+          "datasheetPage": "技术规格"
+        }
+      },
+      "tools": {
+        "imageToCode": {
+          "title": "图片转 OLED C 数组",
+          "intro": "拖入一张图片，得到可直接粘贴进 Arduino 代码的单色 C 字节数组。先调整阈值和抖动，在模拟的 128×64 SSD1306 上确认效果，再烧录。",
+          "inputHeading": "图片",
+          "dropTitle": "拖入图片，或点击选择",
+          "dropHint": "支持 PNG、JPG、GIF、BMP、WebP、SVG，也可以按 Ctrl+V 粘贴。",
+          "loaded": "已载入",
+          "errorDecode": "无法读取这张图片，请换 PNG 或 JPG。",
+          "errorCopy": "剪贴板被拒绝，请选中代码手动复制。",
+          "optionsHeading": "选项",
+          "width": "输出宽度（像素）",
+          "height": "输出高度（像素）",
+          "fitButton": "适配 128×64",
+          "scaleMode": "缩放方式",
+          "scaleOriginal": "原始尺寸",
+          "scaleFit": "等比缩放",
+          "scaleStretch": "拉伸填满",
+          "background": "背景",
+          "backgroundBlack": "黑色（不亮）",
+          "backgroundWhite": "白色（点亮）",
+          "backgroundHint": "填充留白，并透过透明像素显示。",
+          "placement": "对齐",
+          "center": "在画布中居中",
+          "threshold": "亮度阈值",
+          "thresholdHint": "亮于此值的像素在屏上点亮。",
+          "dither": "抖动",
+          "ditherNone": "无",
+          "ditherBayer": "Bayer 4×4",
+          "ditherFloyd": "Floyd-Steinberg",
+          "ditherAtkinson": "Atkinson",
+          "transform": "变换",
+          "invert": "反色",
+          "flipH": "水平翻转",
+          "flipV": "垂直翻转",
+          "drawMode": "绘制方式",
+          "drawHorizontal": "横向（Adafruit GFX drawBitmap）",
+          "drawVertical": "纵向（SSD1306 页缓冲）",
+          "drawHorizontalHint": "每像素一位，高位在前，每行补足整字节。display.drawBitmap() 用的就是这种格式。",
+          "drawVerticalHint": "每列每 8 行一字节，bit0 在顶部。这是 SSD1306 显存的原始布局。",
+          "format": "输出格式",
+          "formatArduino": "Arduino PROGMEM 数组",
+          "formatPlain": "纯字节",
+          "identifier": "数组名",
+          "previewHeading": "像素预览",
+          "oledHeading": "在 128×64 SSD1306 上",
+          "oledHint": "位图居中显示，效果与模拟器渲染一致。",
+          "outputHeading": "C 字节数组",
+          "bytes": "字节",
+          "copy": "复制",
+          "copied": "已复制",
+          "outputPlaceholder": "添加图片后在这里生成数组。",
+          "credit": "灵感来自 javl 的 image2cpp"
+        }
+      }
+    }
+  }
+}

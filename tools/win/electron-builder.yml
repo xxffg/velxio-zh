@@ -1,0 +1,35 @@
+appId: dev.velxio.zh.desktop
+productName: Velxio 中文版
+copyright: Velxio 中文版（非官方）· 基于 AGPLv3 的 Velxio
+directories:
+  output: ../out
+  buildResources: .
+files:
+  - main.js
+  - preload.js
+  - package.json
+  - runtime/**/*
+asar: false
+compression: normal
+win:
+  icon: icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: Velxio-${version}-zh-Windows-x64-Setup.${ext}
+  requestedExecutionLevel: asInvoker
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Velxio 中文版
+  uninstallDisplayName: Velxio 中文版
+  deleteAppDataOnUninstall: false
+  language: "2052"
+  installerLanguages:
+    - zh_CN
+

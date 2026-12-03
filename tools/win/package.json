@@ -1,0 +1,14 @@
+{
+  "name": "velxio-zh",
+  "productName": "Velxio 中文版",
+  "version": "0.0.0",
+  "description": "Velxio 非官方简体中文 Windows 版",
+  "main": "main.js",
+  "private": true,
+  "author": "velxio-zh",
+  "license": "AGPL-3.0",
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "25.1.8"
+  }
+}

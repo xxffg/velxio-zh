@@ -1,0 +1,382 @@
+# Velxio 中文版 · 每 15 天检查上游，有更新才构建 Windows 中文版
+#
+# 触发：
+#   * schedule：每月 1 日和 16 日 02:00 UTC（北京时间 10:00），间隔约 15 天
+#   * workflow_dispatch：手动触发，可强制忽略「上游没变」
+#
+# 流程：
+#   check   比较上游 master 的 sha 与 zh/state.json，决定要不要干活
+#   sync    合并上游、用 DeepSeek 补译新增文案（无密钥则跳过）、提交
+#   build   Windows 上构建前端 + 打包 Python/arduino-cli + Electron 出 exe + 自检
+#   release 发布 Release，成功后把上游 sha 写进 zh/state.json
+#
+# 仓库约定：默认分支为 zh，内容 = 上游源码 + 本仓的 zh/、tools/、.github/。
+# 上游文件不提交任何改动；汉化补丁只在构建时应用。
+name: zh-windows-release
+
+on:
+  schedule:
+    - cron: "0 2 1,16 * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "上游没更新也强制构建"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zh-windows-release
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: davidmonterocrespo24/velxio
+  UPSTREAM_BRANCH: master
+  ZH_BRANCH: zh
+  NODE_VERSION: "20"
+  PYTHON_VERSION: "3.12"
+  PYTHON_EMBED_VERSION: "3.12.10"
+  AVR_CORE_VERSION: "1.8.6"
+
+jobs:
+  check:
+    name: 检查上游
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.cmp.outputs.changed }}
+      sha: ${{ steps.cmp.outputs.sha }}
+      short: ${{ steps.cmp.outputs.short }}
+      version: ${{ steps.cmp.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 比较上游提交
+        id: cmp
+        run: |
+          set -euo pipefail
+          sha=$(git ls-remote "https://github.com/${UPSTREAM_REPO}" "refs/heads/${UPSTREAM_BRANCH}" | cut -f1)
+          if [ -z "$sha" ]; then echo "拿不到上游 sha"; exit 1; fi
+          short=$(echo "$sha" | cut -c1-8)
+          version=$(curl -fsSL "https://raw.githubusercontent.com/${UPSTREAM_REPO}/${sha}/frontend/package.json" | jq -r .version 2>/dev/null || true)
+          cur=$(jq -r '.upstreamSha // ""' zh/state.json)
+          if [ -z "$version" ] || [ "$version" = "null" ]; then
+            version=$(jq -r '.version // "0.0.0"' zh/state.json)
+            echo "::warning::读不到上游版本号，沿用上次的 ${version}"
+          fi
+          changed=false
+          if [ "$sha" != "$cur" ]; then changed=true; fi
+          if [ "${{ inputs.force }}" = "true" ]; then changed=true; fi
+          echo "上游 ${short}（版本 ${version}），上次构建 ${cur:-无}，changed=${changed}"
+          {
+            echo "changed=${changed}"
+            echo "sha=${sha}"
+            echo "short=${short}"
+            echo "version=${version}"
+          } >> "$GITHUB_OUTPUT"
+
+  sync:
+    name: 同步上游并补译
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.ZH_BRANCH }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 合并上游
+        run: |
+          set -euo pipefail
+          git config user.name "velxio-zh-bot"
+          git config user.email "velxio-zh-bot@users.noreply.github.com"
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags upstream "${UPSTREAM_BRANCH}"
+          if git merge --no-edit "upstream/${UPSTREAM_BRANCH}"; then
+            echo "合并完成"
+          else
+            echo "::error::与上游合并冲突，请人工处理后再跑"
+            git status
+            exit 1
+          fi
+
+      - name: 应用现有译文
+        run: node tools/apply-zh.mjs --root .
+
+      - name: 补译上游新增文案（可选）
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          set -euo pipefail
+          node tools/translate-zh.mjs --root . --merge --out "${RUNNER_TEMP}/zh-auto.json" \
+            || echo "::warning::自动补译失败，新增文案暂时回退英文"
+          node tools/apply-zh.mjs --root .
+
+      - name: 汉化门禁
+        run: node tools/check-zh.mjs --root . --require-default --json zh-report.json
+
+      - name: 提交译文与同步结果
+        env:
+          SHORT: ${{ needs.check.outputs.short }}
+        run: |
+          set -euo pipefail
+          # 补丁只存在于构建工作区，不进仓库；仓库只保留 zh/ 资产
+          git checkout -- frontend
+          git add zh
+          if git diff --cached --quiet; then
+            echo "没有需要提交的改动"
+          else
+            git commit -m "chore(zh): 同步上游 ${SHORT}，更新译文 [skip ci]"
+          fi
+          git push origin "HEAD:${ZH_BRANCH}"
+
+  build:
+    name: 构建 Windows 中文版
+    needs: [check, sync]
+    if: needs.check.outputs.changed == 'true' && needs.sync.result == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.ZH_BRANCH }}
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: 应用汉化补丁
+        run: node tools/apply-zh.mjs --root .
+
+      - name: 汉化门禁
+        run: node tools/check-zh.mjs --root . --require-default --json zh-report.json
+
+      - name: 前端依赖
+        working-directory: frontend
+        run: npm install --no-audit --no-fund
+
+      - name: 构建前端
+        working-directory: frontend
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: npm run build:docker
+
+      - name: 组装运行时目录
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/win/runtime
+          cp -r frontend/dist build/win/runtime/dist
+          cp -r backend build/win/runtime/backend
+          find build/win/runtime/backend -name __pycache__ -type d -prune -exec rm -rf {} +
+          rm -rf build/win/runtime/backend/venv build/win/runtime/backend/.pytest_cache
+          cp tools/win/launcher.py build/win/runtime/
+
+      - name: 准备嵌入式 Python
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o py.zip "https://www.python.org/ftp/python/${PYTHON_EMBED_VERSION}/python-${PYTHON_EMBED_VERSION}-embed-amd64.zip"
+          mkdir -p build/win/runtime/python
+          unzip -q py.zip -d build/win/runtime/python
+          printf 'python312.zip\r\n.\r\nLib\\site-packages\r\n' > build/win/runtime/python/python312._pth
+          python -m pip install --disable-pip-version-check --no-warn-script-location \
+            --target build/win/runtime/python/Lib/site-packages -r backend/requirements.txt
+
+      - name: 准备 arduino-cli 与 AVR 内核
+        shell: pwsh
+        env:
+          AVR_CORE_VERSION: ${{ env.AVR_CORE_VERSION }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/arduino/arduino-cli/releases/latest' -Headers @{ 'User-Agent' = 'velxio-zh' }
+          $asset = $release.assets | Where-Object { $_.name -like '*Windows_64bit.zip' } | Select-Object -First 1
+          if (-not $asset) { throw '找不到 arduino-cli Windows 包' }
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile cli.zip
+          New-Item -ItemType Directory -Force build/win/runtime/arduino-cli | Out-Null
+          Expand-Archive cli.zip -DestinationPath build/win/runtime/arduino-cli -Force
+          $env:ARDUINO_DIRECTORIES_DATA = "$PWD/build/win/runtime/arduino-data"
+          $env:ARDUINO_DIRECTORIES_USER = "$PWD/build/win/runtime/arduino-user"
+          $env:ARDUINO_DIRECTORIES_DOWNLOADS = "$PWD/build/win/runtime/arduino-downloads"
+          $cli = "./build/win/runtime/arduino-cli/arduino-cli.exe"
+          & $cli core update-index
+          if ($LASTEXITCODE -ne 0) { throw 'core update-index 失败' }
+          & $cli core install "arduino:avr@$env:AVR_CORE_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw 'AVR 内核安装失败' }
+          & $cli core list
+          Remove-Item -Recurse -Force build/win/runtime/arduino-user, build/win/runtime/arduino-downloads -ErrorAction SilentlyContinue
+
+      - name: 写入版本信息
+        shell: pwsh
+        run: |
+          $ver = (Get-Content frontend/package.json -Raw | ConvertFrom-Json).version
+          @{
+            version     = $ver
+            upstream    = '${{ needs.check.outputs.short }}'
+            upstreamSha = '${{ needs.check.outputs.sha }}'
+            builtAt     = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            locale      = 'zh-cn'
+          } | ConvertTo-Json | Set-Content -Encoding utf8 build/win/runtime/version.json
+
+      - name: 打包 Windows 安装包
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = (Get-Content frontend/package.json -Raw | ConvertFrom-Json).version
+          Copy-Item tools/win/main.js, tools/win/preload.js, tools/win/package.json, tools/win/electron-builder.yml, tools/win/icon.ico build/win/
+          Set-Location build/win
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.version='$ver';fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
+          npm install --no-audit --no-fund
+          npx electron-builder --win --config electron-builder.yml --publish never
+          if ($LASTEXITCODE -ne 0) { throw 'electron-builder 失败' }
+
+      - name: 自检 · Python 服务
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./build/win/runtime/python/python.exe ./build/win/runtime/launcher.py --port 18765 --dist ./build/win/runtime/dist --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'launcher 自检失败' }
+
+      - name: 自检 · 打包后的程序
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $exe = Get-ChildItem build/out/win-unpacked -Filter 'Velxio*.exe' | Select-Object -First 1
+          if (-not $exe) { throw '没有生成 exe' }
+          Write-Host "启动冒烟：$($exe.FullName)"
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--smoke','--disable-gpu','--no-sandbox' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "exe 自检退出码 $($p.ExitCode)" }
+
+      - name: 截图（可选，失败不影响发布）
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          $exe = Get-ChildItem build/out/win-unpacked -Filter 'Velxio*.exe' | Select-Object -First 1
+          $shot = Join-Path $env:RUNNER_TEMP 'ui-zh.png'
+          $p = Start-Process -FilePath $exe.FullName -ArgumentList "--screenshot=$shot",'--disable-gpu','--no-sandbox' -PassThru -Wait
+          if (Test-Path $shot) { Copy-Item $shot build/out/ui-zh.png -Force; Write-Host '截图已保存' }
+
+      - name: 生成校验和
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem build/out -Filter 'Velxio-*-zh-Windows-x64-Setup.exe' | Select-Object -First 1
+          if (-not $exe) { throw '没有生成安装包' }
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($exe.Name)" | Set-Content -Encoding ascii build/out/SHA256SUMS.txt
+          Get-Content build/out/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: velxio-zh-windows
+          path: |
+            build/out/Velxio-*-zh-Windows-x64-Setup.exe
+            build/out/SHA256SUMS.txt
+            zh-report.json
+            build/out/ui-zh.png
+          retention-days: 14
+          if-no-files-found: error
+
+  release:
+    name: 发布
+    needs: [check, build]
+    if: needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.ZH_BRANCH }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: velxio-zh-windows
+          path: dist
+
+      - name: 生成发布说明
+        env:
+          VER: ${{ needs.check.outputs.version }}
+          SHA: ${{ needs.check.outputs.sha }}
+          SHORT: ${{ needs.check.outputs.short }}
+        run: |
+          set -euo pipefail
+          cov=$(jq -r '(.coverage | map(.zh) | add) as $z | (.coverage | map(.en) | add) as $e | "\(($z*10000/$e|floor)/100)%"' dist/zh-report.json 2>/dev/null || echo "未知")
+          missing=$(jq -r '[.coverage[].missing] | add' dist/zh-report.json 2>/dev/null || echo "0")
+          cat > notes.md <<EOF
+          ## Velxio 中文版 ${VER}-zh.${{ github.run_number }}
+
+          - 上游提交：\`${SHA}\`（[查看上游](https://github.com/${UPSTREAM_REPO}/commit/${SHA})）
+          - 构建时间：$(date -u '+%Y-%m-%d %H:%M UTC')
+          - 中文覆盖率：${cov}（缺 ${missing} 条，回退英文）
+
+          ### 下载
+
+          \`Velxio-${VER}-zh-Windows-x64-Setup.exe\` —— 每个用户安装，不需要管理员权限。
+          装完从桌面或开始菜单启动「Velxio 中文版」。首次启动会把随包的 Arduino 内核
+          复制到 \`%APPDATA%\\velxio-zh\`，约 10 秒。
+
+          ### 能跑什么
+
+          | 板型 | 状态 |
+          | --- | --- |
+          | Arduino Uno / Nano / Mega 2560 / ATtiny85 | ✅ 离线可用（内置 arduino:avr 内核） |
+          | Raspberry Pi Pico / Pico W | ⚠️ 需先联网安装 RP2040 内核（体积大，未随包） |
+          | ESP32 / ESP32-S3 / ESP32-C3 / STM32 / 树莓派 Linux | ❌ 需要上游授权的 QEMU 运行时，本包不含 |
+
+          ### 汉化说明
+
+          界面默认简体中文（右上角语言菜单可切换英文等 9 种语言）。
+          本包是非官方简体中文构建，修改自 [davidmonterocrespo24/velxio](https://github.com/${UPSTREAM_REPO})，
+          遵循 AGPLv3；源码与汉化补丁见本仓库。
+
+          ### 校验
+
+          \`\`\`
+          $(cat dist/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+          cat notes.md
+
+      - name: 建 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.check.outputs.version }}-zh.${{ github.run_number }}
+          name: Velxio 中文版 ${{ needs.check.outputs.version }}-zh.${{ github.run_number }}
+          body_path: notes.md
+          files: |
+            dist/Velxio-*-zh-Windows-x64-Setup.exe
+            dist/SHA256SUMS.txt
+          draft: false
+          prerelease: false
+
+      - name: 记录已构建的上游版本
+        env:
+          SHA: ${{ needs.check.outputs.sha }}
+          SHORT: ${{ needs.check.outputs.short }}
+          VER: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "velxio-zh-bot"
+          git config user.email "velxio-zh-bot@users.noreply.github.com"
+          cat > zh/state.json <<EOF
+          {
+            "upstreamSha": "${SHA}",
+            "version": "${VER}",
+            "builtAt": "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+          }
+          EOF
+          git add zh/state.json
+          git commit -m "chore(zh): 记录已构建上游 ${SHORT} [skip ci]" || echo "无变化"
+          git push origin "HEAD:${ZH_BRANCH}"
+
+
