@@ -6,6 +6,10 @@
 本仓库是它的**非官方简体中文 Windows 版**：把上游的 Web 应用打包成一个双击即装的 `.exe`，
 界面默认简体中文，并由 GitHub Actions **每 15 天**检查一次上游，只有上游真的更新了才重新构建、发布。
 
+- 仓库：<https://github.com/xxffg/velxio-zh>
+- 发布页：<https://github.com/xxffg/velxio-zh/releases>
+- Docker 中文镜像（ESP32 可用）：`ghcr.io/xxffg/velxio-zh:latest`
+
 > 上游是 AGPLv3 + 商业双许可。本仓库只是按 AGPLv3 分发修改后的构建，不提供任何商业授权；
 > 需要闭源商用请找上游购买商业许可。
 
@@ -17,7 +21,7 @@ _本地构建实拍：菜单、新建项目、工具栏、串口/示波器面板
 
 ## 下载与使用
 
-到本仓库的 [Releases](../../releases) 下载最新的：
+到本仓库的 [Releases](https://github.com/xxffg/velxio-zh/releases) 下载最新的：
 
 ```
 Velxio-<版本>-zh-Windows-x64-Setup.exe
@@ -161,8 +165,20 @@ release ─ 发布 Release（exe + SHA256 + 中文说明），成功后写回 zh
    GitHub 的 `schedule` 只在默认分支上运行，这一步不能省。
 5. **（可选）配置翻译密钥**：Settings → Secrets and variables → Actions → New repository secret，
    名字 `DEEPSEEK_API_KEY`，值是你的 DeepSeek API key。不配也能构建，只是新增文案会回退英文。
-6. **手动跑一次**：Actions → `zh-windows-release` → Run workflow → 勾上 `force` → Run。
-   第一次会完整构建一次（约 25~40 分钟），成功后产生第一个 Release。
+6. **停用上游自带的工作流**：Actions 页面里上游还有 12 个（CLAU、Docker 发布、Discord 通知、
+   前后端测试等），它们在本仓库没有意义，会白跑或报错。逐个点 Disable，或者：
+
+   ```bash
+   for id in $(curl -s -H "Authorization: token $GITHUB_TOKEN" \
+       https://api.github.com/repos/<你>/velxio-zh/actions/workflows \
+       | jq -r '.workflows[] | select(.path|test("zh-")|not) | .id'); do
+     curl -s -X PUT -H "Authorization: token $GITHUB_TOKEN" \
+       "https://api.github.com/repos/<你>/velxio-zh/actions/workflows/$id/disable"
+   done
+   ```
+7. **手动跑一次**：Actions → `zh-windows-release` → Run workflow → 勾上 `force` → Run。
+   第一次会完整构建一次（约 12 分钟），成功后产生第一个 Release。
+   Docker 镜像同理，跑 `zh-docker`（约 15 分钟，需要 `packages: write` 权限）。
 
 ### 关于 Actions 额度
 
