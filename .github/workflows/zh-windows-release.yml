@@ -331,7 +331,8 @@ jobs:
           | --- | --- |
           | Arduino Uno / Nano / Mega 2560 / ATtiny85 | ✅ 离线可用（内置 arduino:avr 内核） |
           | Raspberry Pi Pico / Pico W | ⚠️ 需先联网安装 RP2040 内核（体积大，未随包） |
-          | ESP32 / ESP32-S3 / ESP32-C3 / STM32 / 树莓派 Linux | ❌ 需要上游授权的 QEMU 运行时，本包不含 |
+          | ESP32 / ESP32-S3 / ESP32-C3 | ❌ 本包不含；用中文 Docker 镜像（仓库里的 \`tools/win/start-docker.cmd\`） |
+          | STM32 / 树莓派 Linux | ❌ 上游授权运行时，任何自托管版本都不含 |
 
           ### 汉化说明
 
@@ -342,7 +343,7 @@ jobs:
           ### 校验
 
           \`\`\`
-          $(cat dist/SHA256SUMS.txt)
+          $(cat dist/build/out/SHA256SUMS.txt)
           \`\`\`
           EOF
           cat notes.md
@@ -354,8 +355,8 @@ jobs:
           name: Velxio 中文版 ${{ needs.check.outputs.version }}-zh.${{ github.run_number }}
           body_path: notes.md
           files: |
-            dist/Velxio-*-zh-Windows-x64-Setup.exe
-            dist/SHA256SUMS.txt
+            dist/build/out/Velxio-*-zh-Windows-x64-Setup.exe
+            dist/build/out/SHA256SUMS.txt
           draft: false
           prerelease: false
 
@@ -378,5 +379,6 @@ jobs:
           git add zh/state.json
           git commit -m "chore(zh): 记录已构建上游 ${SHORT} [skip ci]" || echo "无变化"
           git push origin "HEAD:${ZH_BRANCH}"
+
 
 
