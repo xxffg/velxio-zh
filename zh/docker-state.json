@@ -1,7 +1,7 @@
 {
-  "upstreamSha": "36ae52440ef1b09cb4dd38f2ceb7d272c3c4d1c0",
+  "upstreamSha": "9ca4953055fb91f7620d9bed7ccddc631d29864d",
   "version": "3.0.0",
   "mode": "derive",
-  "image": "ghcr.io/xxffg/velxio-zh:sha-36ae5244",
-  "builtAt": "2026-12-03T13:18:39Z"
+  "image": "ghcr.io/xxffg/velxio-zh:sha-9ca49530",
+  "builtAt": "2026-12-03T13:38:07Z"
 }
