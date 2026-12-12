@@ -195,15 +195,18 @@ jobs:
           cp tools/win/launcher.py build/win/runtime/
 
       - name: 准备嵌入式 Python
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          curl -fsSL -o py.zip "https://www.python.org/ftp/python/${PYTHON_EMBED_VERSION}/python-${PYTHON_EMBED_VERSION}-embed-amd64.zip"
-          mkdir -p build/win/runtime/python
-          unzip -q py.zip -d build/win/runtime/python
-          printf 'python312.zip\r\n.\r\nLib\\site-packages\r\n' > build/win/runtime/python/python312._pth
-          python -m pip install --disable-pip-version-check --no-warn-script-location \
-            --target build/win/runtime/python/Lib/site-packages -r backend/requirements.txt
+          $ErrorActionPreference = 'Stop'
+          # Git Bash 的 unzip 在 runner 上不一定有（windows-2025 镜像已移除），
+          # 统一用 PowerShell 的 Expand-Archive，少一个外部依赖。
+          $ver = $env:PYTHON_EMBED_VERSION
+          Invoke-WebRequest -Uri "https://www.python.org/ftp/python/$ver/python-$ver-embed-amd64.zip" -OutFile py.zip
+          New-Item -ItemType Directory -Force build/win/runtime/python | Out-Null
+          Expand-Archive py.zip -DestinationPath build/win/runtime/python -Force
+          Set-Content -Path build/win/runtime/python/python312._pth -Value @('python312.zip', '.', 'Lib\site-packages') -Encoding ascii
+          python -m pip install --disable-pip-version-check --no-warn-script-location --target build/win/runtime/python/Lib/site-packages -r backend/requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'pip 安装后端依赖失败' }
 
       - name: 准备 arduino-cli 与 AVR 内核
         shell: pwsh
