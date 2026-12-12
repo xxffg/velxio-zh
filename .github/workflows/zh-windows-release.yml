@@ -52,6 +52,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: 翻译 API 连通性（可选）
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DEEPSEEK_API_KEY:-}" ]; then
+            echo "::warning::未配置 DEEPSEEK_API_KEY，上游新增文案会回退英文"
+            exit 0
+          fi
+          node tools/translate-zh.mjs --root . --self-test
+
       - name: 比较上游提交
         id: cmp
         run: |

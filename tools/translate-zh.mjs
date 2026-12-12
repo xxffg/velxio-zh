@@ -48,7 +48,7 @@ const GLOSSARY = {
   serial: '串口',
   library: '库',
   flash: '烧录',
-  board manager: '开发板管理器',
+  'board manager': '开发板管理器',
 };
 
 function flatten(obj, prefix = '', out = {}) {
@@ -134,6 +134,18 @@ function extractJson(raw) {
 }
 
 async function main() {
+  if (process.argv.includes('--self-test')) {
+    // 只验证 key 与网络，不读写任何语言包；工作流每个周期跑一次做健康检查
+    if (!process.env.DEEPSEEK_API_KEY) {
+      console.error('[self-test] 没有 DEEPSEEK_API_KEY');
+      process.exit(1);
+    }
+    const t0 = Date.now();
+    const raw = await callDeepSeek('输出 JSON：{"ok":"你好"}');
+    console.log(`[self-test] DeepSeek 连通：${String(raw).trim().slice(0, 20)}（${Date.now() - t0} ms）`);
+    return;
+  }
+
   const pending = {};
   for (const f of FILES) {
     const en = flatten(JSON.parse(fs.readFileSync(path.join(LOCALES, 'en', `${f}.json`), 'utf8')));
