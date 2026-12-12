@@ -1,3 +1,4 @@
+import { DropdownSelect } from '../ui/DropdownSelect';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { BoardKind } from '../../types/board';
@@ -9,15 +10,16 @@ import type {
 } from '../../types/boardOptions';
 import {
   CORE_SELECT_OPTIONS,
-  CPU_FREQ_OPTIONS,
   DEBUG_LEVEL_OPTIONS,
   FLASH_FREQ_OPTIONS,
   FLASH_MODE_OPTIONS,
   FLASH_SIZE_OPTIONS,
   PARTITION_SCHEME_FS_SIZE,
   PARTITION_SCHEME_LABELS,
+  boardHasCoreSelection,
   boardSupportsOpiPsram,
   boardSupportsPsram,
+  cpuFreqOptionsFor,
   effectiveBoardOptions,
 } from '../../types/boardOptions';
 import { showConfirmDialog, useMessageDialogStore } from '../../store/useMessageDialogStore';
@@ -114,6 +116,8 @@ export const BoardOptionsModal = ({
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      // An open dropdown handles its own Escape before the enclosing dialog.
+      if (e.target instanceof Element && e.target.closest('.dropdown-select-options')) return;
       // A message dialog above this one ("Overwrite file?") takes its own
       // Escape; closing this one under it would leave it orphaned.
       if (useMessageDialogStore.getState().open) return;
@@ -133,6 +137,9 @@ export const BoardOptionsModal = ({
 
   const showPsram = boardSupportsPsram(boardKind);
   const showOpi = boardSupportsOpiPsram(boardKind);
+  // Per chip, as in the Arduino IDE: a C3 or C6 has no 240 MHz and one core.
+  const cpuFreqOptions = cpuFreqOptionsFor(boardKind);
+  const showCores = boardHasCoreSelection(boardKind);
 
   const fsCapacity = PARTITION_SCHEME_FS_SIZE[draft.partitionScheme] ?? 0;
   const totalUploaded = spiffsFiles.reduce((sum, f) => sum + f.size, 0);
@@ -203,12 +210,12 @@ export const BoardOptionsModal = ({
       >
         <div className="bom-header">
           <div className="bom-title">
-            <div className="bom-title-main" id={`bom-title-${boardId}`}>Board Options</div>
+            <div className="bom-title-main" id={`bom-title-${boardId}`}>{t('editor.boardOptions.title')}</div>
             <div className="bom-title-sub">
               {boardName?.trim() || BOARD_KIND_LABELS[boardKind]} - id {boardId}
             </div>
           </div>
-          <button className="bom-close" onClick={onClose} aria-label="Close">
+          <button className="bom-close" onClick={onClose} aria-label={t('editor.pi.close')}>
             &times;
           </button>
         </div>
@@ -218,7 +225,7 @@ export const BoardOptionsModal = ({
             className={`bom-tab ${tab === 'options' ? 'active' : ''}`}
             onClick={() => setTab('options')}
           >
-            Board Options
+            {t('editor.boardOptions.title')}
           </button>
           <button
             className={`bom-tab ${tab === 'files' ? 'active' : ''}`}
@@ -232,81 +239,81 @@ export const BoardOptionsModal = ({
           {tab === 'options' ? (
             <>
               <section className="bom-section">
-                <h4 className="bom-section-title">Memory</h4>
+                <h4 className="bom-section-title">{t('editor.boardOptions.memory')}</h4>
                 <div className="bom-row">
-                  <label className="bom-label">Partition Scheme</label>
+                  <label className="bom-label">{t('editor.boardOptions.partitionScheme')}</label>
                   <div className="bom-control">
-                    <select
+                    <DropdownSelect
                       className="bom-select"
                       value={draft.partitionScheme}
-                      onChange={(e) =>
+                      onValueChange={(value) =>
                         update({
-                          partitionScheme: e.target.value as ESP32BoardOptions['partitionScheme'],
+                          partitionScheme: value as ESP32BoardOptions['partitionScheme'],
                         })
                       }
                     >
                       {PARTITION_SCHEMES.map((s) => (
                         <option key={s} value={s}>
-                          {PARTITION_SCHEME_LABELS[s]}
+                          {t(`editor.boardOptions.partition.${s}`, PARTITION_SCHEME_LABELS[s])}
                         </option>
                       ))}
-                    </select>
+                    </DropdownSelect>
                   </div>
                 </div>
                 <div className="bom-row">
-                  <label className="bom-label">Flash Size</label>
+                  <label className="bom-label">{t('editor.boardOptions.flashSize')}</label>
                   <div className="bom-control">
-                    <select
+                    <DropdownSelect
                       className="bom-select"
                       value={draft.flashSize}
-                      onChange={(e) =>
-                        update({ flashSize: e.target.value as ESP32BoardOptions['flashSize'] })
+                      onValueChange={(value) =>
+                        update({ flashSize: value as ESP32BoardOptions['flashSize'] })
                       }
                     >
                       {FLASH_SIZE_OPTIONS.map((o) => (
                         <option key={o.value} value={o.value}>
-                          {o.label}
+                          {o.experimental ? t('editor.boardOptions.experimentalSize', { size: o.label }) : o.label}
                         </option>
                       ))}
-                    </select>
+                    </DropdownSelect>
                     {draft.flashSize !== '4MB' && (
-                      <span className="bom-badge bom-badge-warn">QEMU image grows</span>
+                      <span className="bom-badge bom-badge-warn">{t('editor.boardOptions.imageGrows')}</span>
                     )}
                   </div>
                 </div>
               </section>
 
               <section className="bom-section">
-                <h4 className="bom-section-title">Speed</h4>
+                <h4 className="bom-section-title">{t('editor.boardOptions.speed')}</h4>
                 <div className="bom-row">
-                  <label className="bom-label">CPU Frequency</label>
+                  <label className="bom-label">{t('editor.boardOptions.cpuFrequency')}</label>
                   <div className="bom-control">
-                    <select
+                    <DropdownSelect
                       className="bom-select"
                       value={draft.cpuFreqMHz}
-                      onChange={(e) =>
+                      onValueChange={(value) =>
                         update({
-                          cpuFreqMHz: Number(e.target.value) as ESP32BoardOptions['cpuFreqMHz'],
+                          cpuFreqMHz: Number(value) as ESP32BoardOptions['cpuFreqMHz'],
                         })
                       }
                     >
-                      {CPU_FREQ_OPTIONS.map((o) => (
+                      {cpuFreqOptions.map((o) => (
                         <option key={o.value} value={o.value}>
                           {o.label}
                         </option>
                       ))}
-                    </select>
+                    </DropdownSelect>
                   </div>
                 </div>
                 <div className="bom-row">
-                  <label className="bom-label">Flash Frequency</label>
+                  <label className="bom-label">{t('editor.boardOptions.flashFrequency')}</label>
                   <div className="bom-control">
-                    <select
+                    <DropdownSelect
                       className="bom-select"
                       value={draft.flashFreqMHz}
-                      onChange={(e) =>
+                      onValueChange={(value) =>
                         update({
-                          flashFreqMHz: e.target.value as ESP32BoardOptions['flashFreqMHz'],
+                          flashFreqMHz: value as ESP32BoardOptions['flashFreqMHz'],
                         })
                       }
                     >
@@ -315,21 +322,21 @@ export const BoardOptionsModal = ({
                           {o.label}
                         </option>
                       ))}
-                    </select>
+                    </DropdownSelect>
                   </div>
                 </div>
               </section>
 
               <section className="bom-section">
-                <h4 className="bom-section-title">Flash</h4>
+                <h4 className="bom-section-title">{t('editor.boardOptions.flashMemory')}</h4>
                 <div className="bom-row">
-                  <label className="bom-label">Flash Mode</label>
+                  <label className="bom-label">{t('editor.boardOptions.flashMode')}</label>
                   <div className="bom-control">
-                    <select
+                    <DropdownSelect
                       className="bom-select"
                       value={draft.flashMode}
-                      onChange={(e) =>
-                        update({ flashMode: e.target.value as ESP32BoardOptions['flashMode'] })
+                      onValueChange={(value) =>
+                        update({ flashMode: value as ESP32BoardOptions['flashMode'] })
                       }
                     >
                       {FLASH_MODE_OPTIONS.map((o) => (
@@ -337,10 +344,10 @@ export const BoardOptionsModal = ({
                           {o.label}
                         </option>
                       ))}
-                    </select>
+                    </DropdownSelect>
                     {nonDio && (
                       <span className="bom-badge bom-badge-error">
-                        QEMU may fail to boot
+                        {t('editor.boardOptions.qemuBootWarning')}
                       </span>
                     )}
                   </div>
@@ -351,107 +358,108 @@ export const BoardOptionsModal = ({
                 <section className="bom-section">
                   <h4 className="bom-section-title">PSRAM</h4>
                   <div className="bom-row">
-                    <label className="bom-label">External PSRAM</label>
+                    <label className="bom-label">{t('editor.boardOptions.externalPsram')}</label>
                     <div className="bom-control">
-                      <select
+                      <DropdownSelect
                         className="bom-select"
                         value={draft.psram}
-                        onChange={(e) =>
-                          update({ psram: e.target.value as ESP32BoardOptions['psram'] })
+                        onValueChange={(value) =>
+                          update({ psram: value as ESP32BoardOptions['psram'] })
                         }
                       >
-                        <option value="disabled">Disabled</option>
-                        <option value="enabled">Enabled</option>
+                        <option value="disabled">{t('editor.boardOptions.disabled')}</option>
+                        <option value="enabled">{t('editor.boardOptions.enabled')}</option>
                         {showOpi && <option value="opi">OPI PSRAM</option>}
-                      </select>
+                      </DropdownSelect>
                     </div>
                   </div>
                 </section>
               )}
 
               <section className="bom-section">
-                <h4 className="bom-section-title">Debug</h4>
+                <h4 className="bom-section-title">{t('editor.boardOptions.debug')}</h4>
                 <div className="bom-row">
-                  <label className="bom-label">Core Debug Level</label>
+                  <label className="bom-label">{t('editor.boardOptions.debugLevel')}</label>
                   <div className="bom-control">
-                    <select
+                    <DropdownSelect
                       className="bom-select"
                       value={draft.coreDebugLevel}
-                      onChange={(e) =>
+                      onValueChange={(value) =>
                         update({
-                          coreDebugLevel: e.target
-                            .value as ESP32BoardOptions['coreDebugLevel'],
+                          coreDebugLevel: value as ESP32BoardOptions['coreDebugLevel'],
                         })
                       }
                     >
                       {DEBUG_LEVEL_OPTIONS.map((o) => (
                         <option key={o.value} value={o.value}>
-                          {o.label}
+                          {t(`editor.boardOptions.debugOption.${o.value}`, o.label)}
                         </option>
                       ))}
-                    </select>
+                    </DropdownSelect>
                   </div>
                 </div>
               </section>
 
-              <section className="bom-section">
-                <h4 className="bom-section-title">Concurrency</h4>
-                <div className="bom-row">
-                  <label className="bom-label">Events Run On</label>
-                  <div className="bom-control">
-                    <select
-                      className="bom-select"
-                      value={draft.eventsRunOnCore}
-                      onChange={(e) =>
-                        update({ eventsRunOnCore: Number(e.target.value) as ESP32CoreSelect })
-                      }
-                    >
-                      {CORE_SELECT_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
+              {showCores && (
+                <section className="bom-section">
+                  <h4 className="bom-section-title">{t('editor.boardOptions.concurrency')}</h4>
+                  <div className="bom-row">
+                    <label className="bom-label">{t('editor.boardOptions.eventsCore')}</label>
+                    <div className="bom-control">
+                      <DropdownSelect
+                        className="bom-select"
+                        value={draft.eventsRunOnCore}
+                        onValueChange={(value) =>
+                          update({ eventsRunOnCore: Number(value) as ESP32CoreSelect })
+                        }
+                      >
+                        {CORE_SELECT_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {t('editor.boardOptions.coreNumber', { number: o.value })}
+                          </option>
+                        ))}
+                      </DropdownSelect>
+                    </div>
                   </div>
-                </div>
-                <div className="bom-row">
-                  <label className="bom-label">Arduino Runs On</label>
-                  <div className="bom-control">
-                    <select
-                      className="bom-select"
-                      value={draft.arduinoRunsOnCore}
-                      onChange={(e) =>
-                        update({ arduinoRunsOnCore: Number(e.target.value) as ESP32CoreSelect })
-                      }
-                    >
-                      {CORE_SELECT_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                    {sameCore && (
-                      <span className="bom-badge bom-badge-warn">
-                        Both on same core
-                      </span>
-                    )}
+                  <div className="bom-row">
+                    <label className="bom-label">{t('editor.boardOptions.arduinoCore')}</label>
+                    <div className="bom-control">
+                      <DropdownSelect
+                        className="bom-select"
+                        value={draft.arduinoRunsOnCore}
+                        onValueChange={(value) =>
+                          update({ arduinoRunsOnCore: Number(value) as ESP32CoreSelect })
+                        }
+                      >
+                        {CORE_SELECT_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {t('editor.boardOptions.coreNumber', { number: o.value })}
+                          </option>
+                        ))}
+                      </DropdownSelect>
+                      {sameCore && (
+                        <span className="bom-badge bom-badge-warn">
+                          {t('editor.boardOptions.sameCore')}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
-              </section>
+                </section>
+              )}
 
               <section className="bom-section">
-                <h4 className="bom-section-title">Tools</h4>
+                <h4 className="bom-section-title">{t('editor.boardOptions.tools')}</h4>
                 <div className="bom-row">
-                  <label className="bom-label">Erase Flash on Upload</label>
+                  <label className="bom-label">{t('editor.boardOptions.eraseFlash')}</label>
                   <div className="bom-control">
                     <input
-                      className="bom-check"
+                      className="ui-checkbox bom-check"
                       type="checkbox"
                       checked={draft.eraseFlashOnUpload}
                       onChange={(e) => update({ eraseFlashOnUpload: e.target.checked })}
                     />
                     <span style={{ fontSize: 11, color: '#888' }}>
-                      Zero NVS / SPIFFS before next run
+                      {t('editor.boardOptions.eraseFlashHint')}
                     </span>
                   </div>
                 </div>

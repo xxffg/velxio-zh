@@ -23,11 +23,14 @@ import {
   componentToSpice,
   isHandSwitch,
   logicGateLinks,
+  mappedPartDrivesPins,
   OPEN_CONTACT_OHMS,
   saturatingOpampGain,
 } from './componentToSpice';
 import { auxRailNetName, isAuxRailNet } from './boardPinGroups';
 import { hasInternalNets, breadboardGroupKey } from '../../utils/breadboardNets';
+import { isChipLikePad } from '../customChips/chipLikePads';
+import { CUSTOM_CHIP_ID } from '../customChips/chipBackedParts';
 import type {
   AnalysisMode,
   BuildNetlistInput,
@@ -185,6 +188,8 @@ export interface BuildNetlistResult {
 
 export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   const { components, wires, boards, analysis, extraCards = [], memory } = input;
+  // The parts that are in the circuit only on a bench (BENCH_MAPPERS) ask.
+  const boardless = input.boardless ?? boards.length === 0;
 
   // ── 1. Union-Find over wires ─────────────────────────────────────────────
   const uf = new UnionFind();
@@ -208,6 +213,21 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
 
   // Breadboards: join wired holes that share an internal strip/rail.
   unionBreadboardGroups(uf, components, wires, pinKey);
+
+  // The wired pads a chip model drives: every pin of a custom chip, and the
+  // pads a part registered as chip-like (a chip-backed part's outputs). A
+  // part that follows such a pad from its own logic asks whether one is on
+  // its net (MapperContext.padDriven).
+  const metadataOf = new Map(components.map((c) => [c.id, c.metadataId]));
+  const padKeys: string[] = [];
+  for (const w of wires) {
+    for (const end of [w.start, w.end]) {
+      const metadataId = metadataOf.get(end.componentId);
+      if (metadataId === CUSTOM_CHIP_ID || isChipLikePad(metadataId, end.pinName)) {
+        padKeys.push(pinKey(end.componentId, end.pinName));
+      }
+    }
+  }
 
   // ── 2. Canonicalize ground / VCC / aux-rail pins ─────────────────────────
   // Aux rails actually referenced by this circuit: net name → volts. Used to
@@ -294,7 +314,7 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
   // 2.50 V, the battery pushed 2.67 A into the hidden rail and Run called it
   // a short; a generator or a 7805 on a pot's VCC left no solution at all
   // (velxio/velxio-prod#102). Nets no supply reaches keep the hint.
-  const supplied = suppliedRoots(uf, components, resistiveWires, pinKey, dominantVcc);
+  const supplied = suppliedRoots(uf, components, resistiveWires, pinKey, dominantVcc, boardless, padKeys);
   hinted(VCC_PIN_RE, (key) => {
     if (!supplied.has(uf.root(key))) uf.setCanonical(key, 'vcc_rail');
   });
@@ -308,6 +328,13 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     if (!uf.has(key)) return null;
     return netNames.get(uf.find(key)) ?? null;
   }
+
+  const padNets = new Set<string>();
+  for (const key of padKeys) {
+    const net = netNames.get(uf.find(key));
+    if (net) padNets.add(net);
+  }
+  const padDriven = (net: string): boolean => padNets.has(net);
 
   // ── 4. Emit component cards ───────────────────────────────────────────────
   const cards: string[] = [];
@@ -350,6 +377,8 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     const operated = memory?.switches?.get(comp.id);
     const emission = componentToSpice(comp, localLookup, {
       vcc: dominantVcc,
+      boardless,
+      padDriven,
       operated,
       ...(latch.nets.size > 0 ? { latchNets: latch.nets } : {}),
     });
@@ -378,10 +407,20 @@ export function buildNetlist(input: BuildNetlistInput): BuildNetlistResult {
     emitted.push({ id: comp.id, cards: emission.cards });
     for (const m of emission.modelsUsed) modelLines.add(m);
     // Every net this component connects to now has a real SPICE element on it.
+    // A part whose cards leave some of its wired pins out puts an element on
+    // the nets its cards name and on no other: a part mapped by only some of
+    // its pins (registerMappedPartDrivesPins: a gear motor's winding is in
+    // its cards, its encoder's lines are driven by its own code), or one
+    // that says so of this emission (SpiceEmission.partial: a relay with
+    // nothing on COM). The rest stay what they were with no model on them,
+    // neither sourced nor joined to the others.
+    const named =
+      mappedPartDrivesPins(comp.metadataId) || emission.partial ? wordsOf(emission.cards) : null;
     const joined = new Set<string>();
     for (const pinName of pinsReferencedByWires(comp.id, wires)) {
       const n = netLookup(comp.id, pinName);
       if (!n) continue;
+      if (named && !named.has(n)) continue;
       sourcedNets.add(n);
       if (!isRailNet(n)) joined.add(n);
     }
@@ -1022,6 +1061,20 @@ function solveDense(a: Float64Array[], b: Float64Array): Float64Array | null {
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
+/**
+ * Every word of `cards`: among them, the names of the nets they are on, as a
+ * terminal or inside a B source's V(...). Words end at blanks and at the
+ * marks of an expression, not at a hyphen: an element's name carries its
+ * part's id, and an id like `m-n3-a` must not yield a net called n3.
+ */
+function wordsOf(cards: readonly string[]): Set<string> {
+  const words = new Set<string>();
+  for (const card of cards) {
+    for (const word of card.split(/[\s(),=*+/]+/)) if (word) words.add(word);
+  }
+  return words;
+}
+
 function pinsReferencedByWires(componentId: string, wires: WireForSpice[]): string[] {
   const pins = new Set<string>();
   for (const w of wires) {
@@ -1078,6 +1131,8 @@ function suppliedRoots(
   resistiveWires: ReadonlyArray<WireForSpice>,
   pinKey: (componentId: string, pinName: string) => string,
   vcc: number,
+  boardless: boolean,
+  padKeys: ReadonlyArray<string>,
 ): Set<string> {
   // Provisional names: the rails and ground keep theirs, every other net a
   // token no mapper can mistake for anything else.
@@ -1102,6 +1157,10 @@ function suppliedRoots(
   };
   const supplies = new Set<string>();
   const driven = new Set<string>();
+  // The same parts are in this pass as in the deck: one that stays out of it
+  // for a chip's pad on its net stays out here too.
+  const padTokens = new Set(padKeys.filter((key) => uf.has(key)).map(token));
+  const padDriven = (net: string): boolean => padTokens.has(net);
 
   for (const comp of components) {
     const emission = componentToSpice(
@@ -1113,7 +1172,7 @@ function suppliedRoots(
         external.add(t);
         return t;
       },
-      { vcc },
+      { vcc, boardless, padDriven },
     );
     if (!emission) continue;
     const own = new Set([...(emission.supplies ?? []), ...(emission.drives ?? [])]);

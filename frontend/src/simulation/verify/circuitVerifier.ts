@@ -24,7 +24,7 @@
  */
 import { lineGaps } from '../line/requestLine';
 import { GROUND_PIN_RE, buildNetlist, connectionPairs, sanitizeSpiceId } from '../spice/NetlistBuilder';
-import { MIN_SUPPLY_LIMIT_A, RELAY_PULL_IN_FRACTION, relayCoilOf } from '../spice/componentToSpice';
+import { MIN_SUPPLY_LIMIT_A, RELAY_PULL_IN_FRACTION, isSpiceMapped, relayCoilOf } from '../spice/componentToSpice';
 import { runNetlist as runSpice } from '../spice/runNetlist';
 import { branchKey, senseBranchKey } from '../spice/branchKey';
 import { UnionFind } from '../spice/unionFind';
@@ -36,9 +36,11 @@ import { formatQuantity } from '../spice/valueParser';
 import { readSpan, spanStats, subtract } from '../spice/waveformStats';
 import { COMPONENT_RATINGS } from './componentRatings';
 import { chipBackedPart, chipBackedPinPads } from '../customChips/chipBackedParts';
+import { hasChipLikePads } from '../customChips/chipLikePads';
 import { LED_UNLIMITED_AMPS } from '../ledLimits';
 import { isRatedResistor, resistorPowerRating } from '../parts/resistorRating';
 import { RGB_LED_CHANNELS, rgbLedSenseKey, rgbLedSenseSource } from '../rgbLed';
+import { SEVEN_SEGMENT_PINS, sevenSegmentDigits, sevenSegmentSenseKey, sevenSegmentWiredDigits } from '../benchParts';
 import { gpioOverVoltages, wiredPinsByPart } from './gpioOverVoltage';
 import { readTransistor, transistorFindings, type RatingsLookup } from './transistorStress';
 import { flagProperty } from '../../utils/flagProperty';
@@ -690,6 +692,20 @@ export async function verifyCircuit(
       }
     }
 
+    // A part that only joins pads to each other: a breadboard, a terminal
+    // block, a bus bar. Its connectivity is folded into the nets already and
+    // it conducts nowhere else. A part can declare internal nets and be a
+    // part like any other beside them: a motor driver module shorts a header
+    // to its screws or joins its two grounds, and its supply reaches its
+    // outputs all the same. Such a part drives loads off pads of its own
+    // (hasChipLikePads) or is in the netlist. Left out of the regions as a
+    // breadboard is, it cut what hangs on its outputs off every source: a
+    // motor on the screws of such a driver was reported as "No power source
+    // reaches" and its battery as having "no path back", in a circuit that
+    // runs.
+    const joinsPadsOnly = (metadataId: string): boolean =>
+      hasInternalNets(metadataId) && !hasChipLikePads(metadataId) && !isSpiceMapped(metadataId);
+
     // Which pins of a part conduct to each other internally. Most parts join
     // all their wired pins (over-approximating conduction keeps false
     // positives down); transistors only conduct through their channel (a
@@ -716,9 +732,9 @@ export async function verifyCircuit(
         if (entityId === opts.excludeId) continue;
         if (opts.power && dcSourceIds.has(entityId)) continue;
         const comp = compById.get(entityId);
-        // A part that shorts its own pins (breadboard, carrier board) has
-        // that connectivity already folded into the nets.
-        if (comp && hasInternalNets(comp.metadataId)) continue;
+        // A part that only shorts its own pins (breadboard, carrier board)
+        // has that connectivity already folded into the nets.
+        if (comp && joinsPadsOnly(comp.metadataId)) continue;
         // Channel-only conduction applies to POWER reachability (a MOSFET
         // gate cannot power the drain rail). For RETURN reachability every
         // pin joins: voltage-driven inputs (BJT base, MOSFET gate) are
@@ -796,7 +812,7 @@ export async function verifyCircuit(
       dcSourceIds.has(c.id) ||
       boardVccByKind.has(c.metadataId) ||
       isActiveChip(c.metadataId) ||
-      hasInternalNets(c.metadataId) ||
+      joinsPadsOnly(c.metadataId) ||
       c.metadataId.startsWith('instr-');
 
     const powerRegions = buildRegions({ power: true });
@@ -985,16 +1001,19 @@ export async function verifyCircuit(
         supplyV = nominalOnNets(reachable);
       }
       if (supplyV === undefined) continue; // unpowered coil — Rule A covers it
-      const coilField = relay.voltageField ? ` (${relay.voltageField} = ${coilV})` : '';
+      // Where to change it, named as the inspector names it ("Coil voltage
+      // (V)"), not by the stored property (velxio/velxio-prod#291).
+      const coilField = relay.voltageField ? ' (its Coil voltage property)' : '';
       // The contacts close only ABOVE the pull-in voltage (SW: v > Vt + Vh).
       if (supplyV <= coilV * RELAY_PULL_IN_FRACTION) {
         const pct = Math.round(RELAY_PULL_IN_FRACTION * 100);
+        const supplyText = formatVoltsAgainst(supplyV, coilV * RELAY_PULL_IN_FRACTION);
         warnings.push({
           severity: 'warning',
           code: 'voltage-mismatch',
           componentId: comp.id,
           metric: supplyV,
-          message: `Relay ${comp.id} has a ${formatVolts(coilV)} coil${coilField} but its coil is fed from a ${formatVolts(supplyV)} supply — at or under ${pct}% of its rating (${formatQuantity(coilV * RELAY_PULL_IN_FRACTION, 'V')}), its must-operate voltage: a real relay is not guaranteed to pull in below it, and the simulated one does not. Use a relay with a ${formatVolts(supplyV)} coil, or feed the coil ${formatVolts(coilV)}.`,
+          message: `Relay ${comp.id} has a ${formatVolts(coilV)} coil${coilField} but its coil is fed from a ${supplyText} supply — at or under ${pct}% of its rating (${formatQuantity(coilV * RELAY_PULL_IN_FRACTION, 'V')}), its must-operate voltage: a real relay is not guaranteed to pull in below it, and the simulated one does not. Use a relay with a ${supplyText} coil, or feed the coil ${formatVolts(coilV)}.`,
         });
       } else if (supplyV > coilV * 1.5) {
         warnings.push({
@@ -1060,6 +1079,32 @@ export async function verifyCircuit(
   }
 
   const branchCurrents = solve.branchCurrents;
+
+  // A voltmeter's input (10 MΩ) is a path too: across an open switch it feeds
+  // the LED behind it ~0.6 µA, which reads as starved although the LED is off
+  // on purpose (velxio/velxio-prod#286). When an LED looks starved and the
+  // circuit has a voltmeter, the circuit is solved once more with the
+  // voltmeters' inputs opened (1 TΩ, so no net is left floating); a current
+  // that then falls under ledOffAmps came through the instrument.
+  const voltmeterInput = /^(R_\S+_vmR \S+ \S+) 10Meg$/gm;
+  let solvedWithoutInstruments: Promise<Record<string, number> | null> | undefined;
+  const fedByAnInstrument = async (key: string): Promise<boolean> => {
+    if (!/^R_\S+_vmR \S+ \S+ 10Meg$/m.test(netlist)) return false;
+    solvedWithoutInstruments ??= runSpice(netlist.replace(voltmeterInput, '$1 1T')).then(
+      (cooked) => {
+        const currents: Record<string, number> = {};
+        for (const name of cooked.variableNames) {
+          if (!name.startsWith('i(')) continue;
+          const v = cooked.dcValue(name);
+          if (Number.isFinite(v)) currents[name.slice(2, -1)] = v;
+        }
+        return currents;
+      },
+      () => null,
+    );
+    const without = (await solvedWithoutInstruments)?.[key];
+    return without !== undefined && Math.abs(without) < config.ledOffAmps;
+  };
 
   // ── What a moving source does over its window ─────────────────────────
   // The checks below read an operating point: the circuit at t = 0, where a
@@ -1239,7 +1284,7 @@ export async function verifyCircuit(
               : ''),
           metric: bias,
         });
-      } else if (forward >= config.ledOffAmps) {
+      } else if (forward >= config.ledOffAmps && !(await fedByAnInstrument(senseBranchKey(led.id)))) {
         warnings.push({
           severity: 'warning',
           code: 'led-no-current',
@@ -1289,7 +1334,12 @@ export async function verifyCircuit(
               : `${what} is carrying ${formatAmps(i)} — above its 20 mA absolute maximum. Add or increase its series resistor.`,
           metric: i,
         });
-      } else if (!commonAnode && i >= config.ledOffAmps && i < config.ledMinAmps) {
+      } else if (
+        !commonAnode &&
+        i >= config.ledOffAmps &&
+        i < config.ledMinAmps &&
+        !(await fedByAnInstrument(key))
+      ) {
         // As for a single LED (velxio/velxio-prod#134): below ledOffAmps the
         // colour is held off on purpose (an open contact, an off transistor)
         // and conducts leakage only; between the two it is starved.
@@ -1303,6 +1353,52 @@ export async function verifyCircuit(
           metric: i,
         });
       }
+    }
+  }
+  // A 7-segment display on a canvas with no board is one die per segment of
+  // each digit, a sense source each (simulation/benchParts): the same limit,
+  // said once per display for the segment that carries the most. A display
+  // the netlist leaves out (with a board; with a chip's output on a pin) has
+  // no such source and is skipped. A segment held off carries leakage, as
+  // most segments of a display do at any moment: no finding for that.
+  for (const display of input.components.filter((c) => c.metadataId === '7segment')) {
+    const drawn = sevenSegmentDigits(display.properties.digits);
+    let worst: { what: string; amps: number } | null = null;
+    let unstable: string | null = null;
+    for (let d = 0; d < sevenSegmentWiredDigits(drawn); d++) {
+      for (const pin of SEVEN_SEGMENT_PINS) {
+        const key = sevenSegmentSenseKey(display.id, d, pin);
+        const what = drawn > 1 ? `segment ${pin} of digit ${d + 1}` : `segment ${pin}`;
+        if (nonFiniteBranches.has(key)) {
+          unstable ??= what;
+          continue;
+        }
+        const raw = branchCurrents[key];
+        if (raw === undefined) continue;
+        const amps = Math.abs(raw);
+        if (amps > config.ledMaxAmps && (!worst || amps > worst.amps)) worst = { what, amps };
+      }
+    }
+    if (unstable) {
+      errors.push({
+        severity: 'error',
+        code: 'unstable-solve',
+        componentId: display.id,
+        message:
+          `7-segment display ${display.id} could not be solved: the current through its ${unstable} has no stable value. ` +
+          'This almost always means the segment is wired with no series resistor. Add a series resistor to each segment pin.',
+      });
+    } else if (worst) {
+      errors.push({
+        severity: 'error',
+        code: 'led-overcurrent',
+        componentId: display.id,
+        message:
+          worst.amps > LED_UNLIMITED_AMPS
+            ? `7-segment display ${display.id} has nothing limiting the current through its ${worst.what} (no series resistor): a real display would burn out at once. Add a series resistor to each segment pin.`
+            : `7-segment display ${display.id} is carrying ${formatAmps(worst.amps)} through its ${worst.what}, above the 20 mA absolute maximum of a segment. Add or increase the series resistor of each segment pin.`,
+        metric: worst.amps,
+      });
     }
   }
 
@@ -1764,6 +1860,17 @@ function formatVolts(v: number): string {
   if (v >= 1) return `${v.toFixed(1)} V`;
   if (v >= 1e-3) return `${(v * 1e3).toFixed(0)} mV`;
   return `${v.toExponential(2)} V`;
+}
+
+/** A voltage next to the limit it is compared with: two decimals when one
+ *  would land on or across that limit, so 3.75 V against a 3.75 V limit does
+ *  not read "3.8 V", as if it were above it (velxio/velxio-prod#279, like the
+ *  GPIO check's #261). */
+function formatVoltsAgainst(v: number, limit: number): string {
+  if (v < 1) return formatVolts(v);
+  const shown = Number(v.toFixed(1));
+  const crosses = (v <= limit) !== (shown <= limit) || shown === Number(limit.toFixed(1));
+  return crosses && v.toFixed(2) !== v.toFixed(1) + '0' ? `${v.toFixed(2)} V` : formatVolts(v);
 }
 
 function formatPower(w: number): string {

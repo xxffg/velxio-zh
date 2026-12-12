@@ -37,7 +37,9 @@ import { registerEditorCommand } from '../lib/editorCommands';
 import { whenNewsClear } from '../lib/newsGate';
 import { EditorMenuBar } from '../components/editor/EditorMenuBar';
 import type { CompilationLog } from '../utils/compilationLogger';
+import { isTypingTarget } from '../utils/isTypingTarget';
 import '../App.css';
+import '../components/editor/Workspace.css';
 
 const MOBILE_BREAKPOINT = 768;
 
@@ -333,13 +335,7 @@ export const EditorPage: React.FC = () => {
   // working untouched.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (t) {
-        const tag = t.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) {
-          return;
-        }
-      }
+      if (isTypingTarget(e.target)) return;
       if (!(e.ctrlKey || e.metaKey)) return;
       const k = e.key.toLowerCase();
       const sim = useSimulatorStore.getState();
@@ -518,6 +514,10 @@ export const EditorPage: React.FC = () => {
      tree scrolls ABOVE it instead of disappearing underneath a floating
      box; when the explorer is collapsed it falls back to the small fixed
      corner box (avatar only there — no room for a name). */
+  /** The corner box's height plus its 8 px from the bottom: the console
+   *  keeps that strip clear so Sign in / Sign up do not cover the start of
+   *  its last lines (velxio/velxio-prod#298). */
+  const CORNER_BOX_INSET = 48;
   const accountBlock = !isMobile ? (
     // Just the account button. Language lives in the menubar's Language
     // menu (for everyone) and inside the account menu (for signed-in
@@ -814,6 +814,7 @@ export const EditorPage: React.FC = () => {
                     onClose={() => setConsoleOpen(false)}
                     logs={compileLogs}
                     onClear={() => setCompileLogs([])}
+                    bottomInset={!explorerOpen && accountBlock ? CORNER_BOX_INSET : 0}
                   />
                 </div>
               </>

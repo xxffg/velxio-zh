@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { CircleAlert, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { registerEditorCommand } from '../../lib/editorCommands';
 import { publishCompileOutput } from '../../lib/intellisenseRegistry';
@@ -11,7 +12,7 @@ import { onWebFlashImplChange } from '../../lib/proWebFlash';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { useOscilloscopeStore } from '../../store/useOscilloscopeStore';
 import { type VerificationResult } from '../../simulation/verify/circuitVerifier';
-import { verifyCircuitFromStore } from '../../simulation/verify/verifyFromStore';
+import { prewarmCircuitCheckWhenNeeded, verifyCircuitFromStore } from '../../simulation/verify/verifyFromStore';
 import { CircuitVerificationModal } from '../simulator/CircuitVerificationModal';
 import type { BoardKind, LanguageMode } from '../../types/board';
 import { BOARD_KIND_FQBN, BOARD_SUPPORTS_ESPIDF, BOARD_SUPPORTS_MICROPYTHON, fqbnForLanguage, isKnownBoardKind, isPiBoardKind, boardDisplayName } from '../../types/board';
@@ -36,7 +37,7 @@ import {
 import { LibraryManagerModal } from '../simulator/LibraryManagerModal';
 import { InstallLibrariesModal } from '../simulator/InstallLibrariesModal';
 import { mergeSuggestedLibraries } from '../../utils/libraryManifest';
-import { parseCompileResult, isNoiseBuildLine, CIRCUIT_CHECK_TARGET_ID } from '../../utils/compilationLogger';
+import { parseCompileResult, isNoiseBuildLine, CIRCUIT_CHECK_TARGET } from '../../utils/compilationLogger';
 import type { CompilationLog, CompileTarget } from '../../utils/compilationLogger';
 import { exportToWokwiZip, retargetBoardWires } from '../../utils/wokwiZip';
 import { wifiSsidNoteFor } from '../../utils/firmwareWifiNote';
@@ -62,11 +63,6 @@ import { isSeatWire } from '../../utils/breadboardNets';
  * Proteus-style. id is matched when clearing so the findings survive an
  * auto-compile triggered by the same Run.
  */
-const CIRCUIT_CHECK_TARGET: CompileTarget = {
-  id: CIRCUIT_CHECK_TARGET_ID,
-  label: 'Circuit check',
-  kind: 'board',
-};
 
 /**
  * Clear the output drives of every custom chip on the canvas and re-solve, so
@@ -265,6 +261,10 @@ export const EditorToolbar = ({
   // Drives the Run-button spinner so the user gets feedback during the
   // (sometimes multi-second, cold-worker) solve instead of a dead button.
   const [verifying, setVerifying] = useState(false);
+  // The first Run check starts the solver it runs on, seconds of WASM to
+  // fetch and compile: start it while the user is still editing
+  // (velxio/velxio-prod#283).
+  useEffect(() => prewarmCircuitCheckWhenNeeded(), []);
   // Synchronous re-entrancy guard: a click while a run/verify is already in
   // flight is ignored, so rapid clicks can't stack multiple verifications.
   const runInFlightRef = useRef(false);
@@ -602,15 +602,16 @@ export const EditorToolbar = ({
       const groupFiles = activeBoard?.activeFileGroupId
         ? useEditorStore.getState().getGroupFiles(activeBoard.activeFileGroupId)
         : files;
-      const sketchFiles = (groupFiles.length > 0 ? groupFiles : files)
+      const sourceFiles = (groupFiles.length > 0 ? groupFiles : files)
         // Keep chip-program files (a chip's programFile, or .s/.asm/.hex/.bin)
         // out of the arduino-cli build — they're compiled to ROM above, not
         // Arduino sources, and avr-gcc chokes on e.g. SDCC's __at().
-        .filter((f) => !chipProgramFiles.has(f.name) && !isChipProgramFile(f.name))
-        .map((f) => ({
-          name: f.name,
-          content: f.content,
-        }));
+        .filter((f) => !chipProgramFiles.has(f.name) && !isChipProgramFile(f.name));
+      const sourceGroup = activeBoard?.activeFileGroupId ?? useEditorStore.getState().activeGroupId;
+      const sketchFiles = sourceFiles.map((f) => ({
+        name: f.name,
+        content: f.content,
+      }));
 
       // Progress card over the canvas: from here on the user can see the
       // build advance (and, when the server is busy, that it is queued rather
@@ -665,7 +666,10 @@ export const EditorToolbar = ({
       // colour + the auto-switch-to-errors filter. streamedLive tells it not
       // to reprint the stdout the stream (final 'done' flush included)
       // already showed.
-      const resultLogs = parseCompileResult(result, boardLabel, boardTarget, lastStreamedLen > 0);
+      const resultLogs = parseCompileResult(result, boardLabel, boardTarget, lastStreamedLen > 0, {
+        groupId: sourceGroup,
+        files: sourceFiles,
+      });
       setCompileLogs((prev: CompilationLog[]) => [...prev, ...resultLogs]);
 
       // Intellisense seam: hand the raw compiler text to the overlay so it
@@ -1225,9 +1229,8 @@ export const EditorToolbar = ({
 
       try {
         const groupFiles = useEditorStore.getState().getGroupFiles(board.activeFileGroupId);
-        const sketchFiles = groupFiles
-          .filter((f) => !chipProgramFiles.has(f.name) && !isChipProgramFile(f.name))
-          .map((f) => ({ name: f.name, content: f.content }));
+        const sourceFiles = groupFiles.filter((f) => !chipProgramFiles.has(f.name) && !isChipProgramFile(f.name));
+        const sketchFiles = sourceFiles.map((f) => ({ name: f.name, content: f.content }));
 
         // Stream live cmake + ninja output per-board (Compile-All flow).
         let lastStreamedLen = 0;
@@ -1262,7 +1265,10 @@ export const EditorToolbar = ({
           { boardOptions: board.boardOptions, spiffsFiles: board.spiffsFiles, boardKind: board.boardKind, exampleId: useProjectStore.getState().currentExampleId, libraries: board.libraries, language: board.languageMode === 'espidf' ? 'espidf' : undefined },
         );
 
-        const resultLogs = parseCompileResult(result, label, boardTarget, lastStreamedLen > 0);
+        const resultLogs = parseCompileResult(result, label, boardTarget, lastStreamedLen > 0, {
+          groupId: board.activeFileGroupId,
+          files: sourceFiles,
+        });
         setCompileLogs((prev: CompilationLog[]) => [...prev, ...resultLogs]);
 
         if (result.success) {
@@ -1784,7 +1790,7 @@ export const EditorToolbar = ({
 
   return (
     <>
-      <div className="editor-toolbar-wrapper" style={{ position: 'relative' }}>
+      <div className="editor-toolbar-wrapper">
         <div className="editor-toolbar" ref={toolbarRef}>
           {/* Language selector — only when active board supports an
               alternative to Arduino C++ (MicroPython on Pico/ESP32 boards,
@@ -1812,7 +1818,6 @@ export const EditorToolbar = ({
                 padding: '0 6px',
                 fontSize: 12,
                 cursor: 'pointer',
-                outline: 'none',
                 marginRight: 4,
               }}
             >
@@ -2231,12 +2236,20 @@ export const EditorToolbar = ({
             {rightSlot}
           </div>
         </div>
+        {message?.type === 'error' && message.text.length > 40 && !consoleOpen && (
+          <div className="toolbar-error-detail">
+            <CircleAlert size={15} aria-hidden />
+            <p role="alert">{message.text}</p>
+            <button
+              type="button"
+              aria-label={t('editor.toolbar.dismissError', 'Dismiss error')}
+              onClick={() => setMessage(null)}
+            >
+              <X size={14} aria-hidden />
+            </button>
+          </div>
+        )}
       </div>
-
-      {/* Error detail bar */}
-      {message?.type === 'error' && message.text.length > 40 && !consoleOpen && (
-        <div className="toolbar-error-detail">{message.text}</div>
-      )}
 
       {/* Missing library hint */}
       {missingLibHint && (

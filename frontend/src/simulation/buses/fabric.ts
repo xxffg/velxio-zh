@@ -36,8 +36,10 @@ import type {
   EngineBinding,
   GuestClock,
   I2cControllerPort,
+  I2cPeripheralPort,
   I2cRouting,
   SpiControllerPort,
+  SpiPeripheralPort,
   SpiRouting,
   UartControllerPort,
   UartEndpoint,
@@ -141,6 +143,16 @@ export class BoardBusFabric {
 
   get bound(): boolean {
     return this.binding !== null;
+  }
+
+  /** The board's SPI slave ports while an engine is bound (BusRegistry.relinkSpiSlaves). */
+  get spiPeripherals(): SpiPeripheralPort[] {
+    return this.binding?.spiPeripheral ?? [];
+  }
+
+  /** The board's I2C slave ports while an engine is bound (BusRegistry.relinkI2cSlaves). */
+  get i2cPeripherals(): I2cPeripheralPort[] {
+    return this.binding?.i2cPeripheral ?? [];
   }
 
   /** The guest's clock, when the engine offers one (the software UART needs it). */
@@ -625,6 +637,21 @@ export class BoardBusFabric {
       slot.tx = r.tx;
       slot.rx = r.rx;
     }
+  }
+
+  /**
+   * The pad UART `unit`'s `signal` line is on as the engine reports it now:
+   * null when the controller has that line on no pad, undefined when this
+   * board cannot say (no port for the unit; a port whose pins are the board
+   * table's defaults, 'static', which a sketch may have moved; or a guest in
+   * a backend worker, whose port reports the defaults too).
+   */
+  liveUartPad(unit: number, signal: 'tx' | 'rx'): number | null | undefined {
+    const slot = this.uartSlots.find((s) => s.port.unit === unit);
+    if (!slot || slot.port.remote) return undefined;
+    const r = slot.port.routing();
+    if (r === 'static') return undefined;
+    return r[signal] ?? null;
   }
 
   /** Point every UART controller at the nets its TX and RX pins are on. */

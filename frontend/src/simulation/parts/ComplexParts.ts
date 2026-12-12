@@ -13,11 +13,14 @@ import { attachSpiDevice } from '../buses';
 import type { AnySimulator, PartSimulationLogic } from './PartSimulationRegistry';
 import { RP2040Simulator } from '../RP2040Simulator';
 import { getADC, setAdcVoltage, emitPropertyChange, elementNumber, analogRailVolts } from './partUtils';
+import { solveFeedsAdcPad } from '../spice/solveFedAdcPads';
 import { registerSensorUpdate, unregisterSensorUpdate } from '../SensorUpdateRegistry';
 import { LOG_SLIDER_STEPS, logSliderToValue } from '../sensorControlConfig';
 import { fontWithCgram } from './lcdCgram';
 import { RGB_LED_CHANNELS, rgbLedCommon, rgbLedSenseKey } from '../rgbLed';
-import { reportLedBurnout, reportLedFault, solvedLedBranch } from './ledBranch';
+import { reportLedBurnout, reportLedFault, solvedBranchAmps, solvedLedBranch } from './ledBranch';
+import { BUZZER_SOUND_A, BUZZER_TONE_HZ, buzzerSenseSource } from '../benchParts';
+import { branchKey } from '../spice/branchKey';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -193,6 +196,27 @@ PartSimulationRegistry.register('rgb-led', {
 
 // ─── Potentiometer (rotary) ──────────────────────────────────────────────────
 
+/**
+ * The knob's wiper reaches the ADC through one writer at a time.
+ *
+ * Wired to VCC and GND, the potentiometer is a divider in the netlist
+ * (componentToSpice), and every solve writes SIG's volts into the ADC
+ * (connectAnalogInputsToMcu). The part also wrote raw / 1023 * Vref there on
+ * each input. A solve reports the knob where it was when the solve began, so
+ * while the knob turned, a solve that landed after the next input wrote the
+ * older position over the newer one: a rising knob read backwards for one
+ * sample now and then (14% -> 7% -> 15%, 29% -> 20% -> 30% on an ESP32).
+ *
+ * So the part writes SIG only while the solve does not: before the first
+ * solve lands, with no solver, with the pot not fully wired (SIG alone has no
+ * netlist model), and on a board or pad the solve feed has no table for. What
+ * the solve fed is read from what its latest pass wrote (solveFedAdcPads.ts),
+ * never inferred from the store: a board the feed skips would otherwise be
+ * left with no writer, the knob frozen at the first solve. Once a solve feeds
+ * the pad, a turn of the knob only asks for the next solve; solves run one at
+ * a time and land in order, so the reading follows the knob without going
+ * back.
+ */
 PartSimulationRegistry.register('potentiometer', {
   attachEvents: (element, simulator, getArduinoPinHelper, componentId) => {
     const pin = getArduinoPinHelper('SIG');
@@ -205,7 +229,7 @@ PartSimulationRegistry.register('potentiometer', {
     const onInput = () => {
       const rawStr = (element as any).value ?? '0';
       const raw = parseInt(rawStr, 10);
-      if (pin !== null) {
+      if (pin !== null && !solveFeedsAdcPad(simulator, pin)) {
         const volts = (raw / 1023.0) * refVoltage;
         setAdcVoltage(simulator, pin, volts);
       }
@@ -751,7 +775,7 @@ PartSimulationRegistry.register('servo', {
  * Activates when duty cycle > 0 (pin is driven HIGH).
  */
 PartSimulationRegistry.register('buzzer', {
-  attachEvents: (element, avrSimulator, getArduinoPinHelper, _componentId, getPinResolver) => {
+  attachEvents: (element, avrSimulator, getArduinoPinHelper, componentId, getPinResolver) => {
     const pinSIG =
       getArduinoPinHelper('1') ?? getArduinoPinHelper('+') ?? getArduinoPinHelper('POS');
     const pinManager = (avrSimulator as any).pinManager;
@@ -966,9 +990,16 @@ PartSimulationRegistry.register('buzzer', {
       }),
     );
 
+    // With no board on the canvas the circuit alone sounds the buzzer (the
+    // bench block below). A chip's pad on its lead still reaches these
+    // handlers there, and a note started from one played on top of the
+    // circuit's, or on for ever where the circuit had none to stop.
+    const onBench = () => useSimulatorStore.getState().boards.length === 0;
+
     if (pinSIG !== null && pinManager) {
       unsubscribers.push(
         pinManager.onPwmChange(pinSIG, (_: number, dc: number, timeMs?: number) => {
+          if (onBench()) return;
           pwmActive = true;
           const cpu = (avrSimulator as any).cpu;
           if (dc > 0) {
@@ -988,6 +1019,7 @@ PartSimulationRegistry.register('buzzer', {
       if (sigResolver) {
         unsubscribers.push(
           sigResolver.onChange((state) => {
+            if (onBench()) return;
             if (pwmActive) return; // PWM-driven: the duty handler owns audio
             if (!isSounding && state === 'HIGH') {
               const cpu = (avrSimulator as any).cpu;
@@ -1001,6 +1033,7 @@ PartSimulationRegistry.register('buzzer', {
       } else {
         unsubscribers.push(
           pinManager.onPinChange(pinSIG, (_: number, state: boolean) => {
+            if (onBench()) return;
             if (pwmActive) return; // PWM-driven: the duty handler owns audio
             if (!isSounding && state) {
               const cpu = (avrSimulator as any).cpu;
@@ -1012,7 +1045,81 @@ PartSimulationRegistry.register('buzzer', {
       }
     }
 
+    // ── No board on the canvas: the circuit sounds it ────────────────────
+    // There the buzzer is an active one in the netlist (simulation/benchParts,
+    // and BENCH_MAPPERS in componentToSpice): it sounds its own note while
+    // the solve puts its sounding current through it, and is silent while the
+    // circuit is frozen. With a board the solve has no such branch and this
+    // never sounds it.
+    const benchKey = branchKey(buzzerSenseSource(componentId));
+    let benchSounding = false;
+    let unlock: (() => void) | null = null;
+    // What can carry the gesture a browser asks for before it plays sound: a
+    // mouse press counts when it goes down, a finger or a pen only when it
+    // lifts, a key when it goes down.
+    const UNLOCK_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'] as const;
+    const disarmUnlock = () => {
+      if (!unlock) return;
+      for (const type of UNLOCK_EVENTS) window.removeEventListener(type, unlock, true);
+      unlock = null;
+    };
+    // A page that just loaded may not play sound before a first gesture: the
+    // note is started anyway and the first gesture lets it out. It keeps
+    // listening until the context runs: a browser refuses the events that are
+    // no gesture to it, and one refusal must not leave the buzzer mute.
+    const armUnlock = () => {
+      if (unlock || typeof window === 'undefined' || audioCtx?.state !== 'suspended') return;
+      unlock = () => {
+        const ctx = audioCtx;
+        if (!ctx || ctx.state === 'running') return disarmUnlock();
+        if (!benchSounding) return;
+        const settle = () => {
+          if (ctx.state === 'running') disarmUnlock();
+        };
+        Promise.resolve(ctx.resume()).then(settle, () => {});
+      };
+      for (const type of UNLOCK_EVENTS) window.addEventListener(type, unlock, true);
+    };
+    const benchUpdate = () => {
+      const bench = useSimulatorStore.getState().boards.length === 0;
+      const live = bench && !useElectricalStore.getState().paused;
+      const amps = live ? solvedBranchAmps(benchKey) : undefined;
+      const sound = amps !== undefined && amps >= BUZZER_SOUND_A;
+      // The canvas re-applies the saved `hasSignal` (off) to the element when
+      // a property of the buzzer is edited: the mark says what the circuit
+      // says. With a board it is the board's to set.
+      if (bench && el.hasSignal !== undefined && !!el.hasSignal !== sound) el.hasSignal = sound;
+      if (sound === benchSounding) return;
+      benchSounding = sound;
+      if (el.hasSignal !== undefined) el.hasSignal = sound;
+      if (sound) {
+        dutyLevel = PEAK;
+        startTone(BUZZER_TONE_HZ);
+        armUnlock();
+      } else {
+        stopTone();
+        disarmUnlock();
+      }
+    };
+    unsubscribers.push(
+      useElectricalStore.subscribe((state, prev) => {
+        if (
+          state.branchCurrents !== prev.branchCurrents ||
+          state.timeWaveforms !== prev.timeWaveforms ||
+          state.paused !== prev.paused
+        )
+          benchUpdate();
+      }),
+      useSimulatorStore.subscribe((state, prev) => {
+        if ((state.boards.length === 0) !== (prev.boards.length === 0)) benchUpdate();
+      }),
+    );
+    benchUpdate();
+
     return () => {
+      disarmUnlock();
+      if (benchSounding && el.hasSignal !== undefined) el.hasSignal = false;
+      benchSounding = false;
       if (activeOsc) {
         try {
           activeOsc.stop();
