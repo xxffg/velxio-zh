@@ -54,6 +54,8 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: 翻译 API 连通性（可选）
+        # 翻译是可选增强：欠费/超时/限流都不应阻断发版，这里只告警
+        continue-on-error: true
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
@@ -62,7 +64,7 @@ jobs:
             echo "::warning::未配置 DEEPSEEK_API_KEY，上游新增文案会回退英文"
             exit 0
           fi
-          node tools/translate-zh.mjs --root . --self-test
+          node tools/translate-zh.mjs --root . --self-test || echo "::warning::翻译 API 不可用（欠费或网络问题），本次构建继续；新增文案将回退英文"
 
       - name: 比较上游提交
         id: cmp
