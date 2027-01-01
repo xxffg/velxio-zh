@@ -16,8 +16,14 @@
  * warning means real hardware would likely be damaged. Adding a part here is
  * safe — an unknown metadataId / boardKind is simply not checked.
  */
+import { getProBoard } from '../../lib/proBoardRegistry';
+
 export interface SupplyPin {
-  /** Exact pin name as used in wiring (case-sensitive). */
+  /**
+   * Exact pin name as used in wiring (case-sensitive). On a board it also
+   * rates the further pads of that rail, which are numbered: '3V3' is
+   * '3V3.1' too (ratedSupplyPin).
+   */
   name: string;
   /** Absolute-maximum voltage on this pin (vs ground) before damage, volts. */
   absMaxVoltage: number;
@@ -37,6 +43,27 @@ export interface ComponentRating {
    * so instead of "it won't work" (velxio/velxio-prod#252).
    */
   railWhenUnwired?: boolean;
+}
+
+/**
+ * The supply ratings of a board: this table's, else the ones its overlay
+ * declares (ProBoardDef.ratings), since the table cannot name a board it does
+ * not know. Undefined for a board with neither: it is not checked.
+ */
+export function boardRatingFor(boardKind: string | undefined): ComponentRating | undefined {
+  if (!boardKind) return undefined;
+  return COMPONENT_RATINGS[boardKind] ?? getProBoard(boardKind)?.ratings;
+}
+
+/**
+ * The rated supply pin a board's pad is. A board that brings one rail out on
+ * several pads numbers them after the first ('3V3', '3V3.1', '3V3.2'), so a
+ * pad with no entry of its own takes the entry of the name it repeats: 9 V on
+ * a Discovery's 3V3.1 is 9 V on its 3V3 (velxio/velxio-prod#447).
+ */
+export function ratedSupplyPin(rating: ComponentRating, pinName: string): SupplyPin | undefined {
+  const named = (name: string) => rating.supplyPins.find((p) => p.name === name);
+  return named(pinName) ?? named(pinName.replace(/\.\d+$/, ''));
 }
 
 // Keyed by component metadataId OR board boardKind (both are checked).
@@ -105,6 +132,33 @@ export const COMPONENT_RATINGS: Record<string, ComponentRating> = {
     ],
     gndPins: ['GND.1', 'GND.2', 'GND.3', 'GND.4', 'GND'],
   },
+  // 3V3 is the chip's VDD, 4.0 V at most with VDDA and VBAT (STM32 datasheets,
+  // absolute maximum ratings), and a Netduino's IOREF is its 3V3; 5V feeds the
+  // regulator, 5.5 V to 6 V depending on the board.
+  ...Object.fromEntries(
+    (
+      [
+        ['stm32-bluepill', 'STM32 Blue Pill'],
+        ['stm32-bluepill-f103cb', 'STM32 Blue Pill (F103CB)'],
+        ['stm32-blackpill', 'STM32 Black Pill'],
+        ['stm32-blackpill-f401', 'STM32 Black Pill (F401)'],
+        ['stm32-f4-discovery', 'STM32F4 Discovery'],
+        ['stm32-olimex-h405', 'Olimex STM32-H405'],
+        ['stm32-netduino-plus2', 'Netduino Plus 2'],
+        ['stm32-netduino2', 'Netduino 2'],
+      ] as const
+    ).map(([kind, label]): [string, ComponentRating] => [
+      kind,
+      {
+        label,
+        supplyPins: [
+          ...['3V3', 'VBAT', 'VB', 'VDDA', 'IOREF'].map((name) => ({ name, absMaxVoltage: 4 })),
+          { name: '5V', absMaxVoltage: 6 },
+        ],
+        gndPins: ['GND', 'GND.1', 'GND.2'],
+      },
+    ]),
+  ),
   attiny85: { label: 'ATtiny85', supplyPins: [{ name: 'VCC', absMaxVoltage: 6 }], gndPins: ['GND'] },
   'arduino-uno': {
     label: 'Arduino Uno',
@@ -118,6 +172,8 @@ export const COMPONENT_RATINGS: Record<string, ComponentRating> = {
     label: 'Arduino Nano',
     supplyPins: [
       { name: '5V', absMaxVoltage: 6 },
+      { name: '3.3V', absMaxVoltage: 3.6 },
+      // The name saved projects may still have for that pad.
       { name: '3V3', absMaxVoltage: 3.6 },
     ],
     gndPins: ['GND.1', 'GND.2', 'GND'],

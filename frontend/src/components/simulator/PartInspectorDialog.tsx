@@ -26,7 +26,7 @@ import { DropdownSelect } from '../ui/DropdownSelect';
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import type { ComponentMetadata } from '../../types/component-metadata';
+import type { ComponentMetadata, PropertyDescriptor } from '../../types/component-metadata';
 import {
   exampleProjects,
   subscribeProExamples,
@@ -71,6 +71,7 @@ import { elementValueOf, fieldIsRead, valueFieldOf, readoutOf } from '../../simu
 import './ComponentPropertyDialog.css';
 import './PartInspectorDialog.css';
 import { optionLabel, propertyLabel, selectOptions } from './propertyLabels';
+import { savedPartDefaults } from '../../utils/savedPartDefaults';
 
 /** A label that ends in an electrical unit: "RL10 (kΩ)", "DO threshold (V)". */
 const MAGNITUDE_LABEL = /\((?:[pnuµmkM]|Meg)?(?:Ω|ohm|V|A|Hz|F|H)\)$/;
@@ -247,9 +248,10 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
         const made = document.createElement(tag) as PreviewEl;
         // Apply the instance's properties (an LED's color/flip changes both the
         // art and, for flip, the pinInfo itself), then the metadata defaults for
-        // whatever the instance does not carry.
+        // whatever the instance does not carry: a saved part's, not a new one's
+        // (a chip saved before the breakout layout is drawn classic).
         for (const [k, v] of Object.entries({
-          ...metaRef.current.defaultValues,
+          ...savedPartDefaults(metaRef.current),
           ...componentProperties,
         })) {
           try {
@@ -296,6 +298,14 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
 
     let cancelled = false;
     let tries = 0;
+    // The pending retry and frame, so closing the dialog stops them: a retry
+    // that fired after the close called requestAnimationFrame on a page (or a
+    // test environment) that was already gone (2026-12-21).
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let frame = 0;
+    const schedule = () => {
+      if (!cancelled) frame = requestAnimationFrame(measure);
+    };
     const measure = () => {
       if (cancelled) return;
       const w = pel.offsetWidth;
@@ -304,7 +314,10 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
         // Elements render in connectedCallback and settle a tick later —
         // same retry pattern as the canvas PinOverlay (issues #230/#232).
         tries++;
-        setTimeout(() => requestAnimationFrame(measure), tries < 4 ? 16 : 50);
+        retry = setTimeout(() => {
+          retry = undefined;
+          schedule();
+        }, tries < 4 ? 16 : 50);
         return;
       }
       if (w < 2 || h < 2) {
@@ -352,13 +365,15 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
       t.style.top = `${(box - h * s) / 2}px`;
       thumbHost.appendChild(t);
     };
-    requestAnimationFrame(measure);
+    schedule();
 
     // Some parts move their pins at runtime (LED flip, custom chip JSON).
-    const onPinsChange = () => requestAnimationFrame(measure);
+    const onPinsChange = () => schedule();
     pel.addEventListener('pininfo-change', onPinsChange);
     return () => {
       cancelled = true;
+      if (retry !== undefined) clearTimeout(retry);
+      cancelAnimationFrame(frame);
       pel.removeEventListener('pininfo-change', onPinsChange);
       host.textContent = '';
       if (thumbHost) thumbHost.textContent = '';
@@ -504,6 +519,20 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
   const readOnlyProps = componentMetadata.properties.filter(
     (p: any) => !isEditable(p) && !HIDDEN_PROPS.has(p.name) && !sensorProps.has(p.name),
   );
+  // A read-only row shows what THIS part has, and the catalogue default only
+  // when the part sets nothing: a chip named "24C01 EEPROM" read "My Chip".
+  // An empty value is the part's own too (a chip whose name was cleared
+  // prints none, and reads as none). An embedded picture (a data: URL) reads
+  // as its type, not as forty characters of base64.
+  const ownReadOnly = (p: PropertyDescriptor): PropertyDescriptor => {
+    const own = componentProperties[p.name];
+    if (own === undefined || own === null) return p;
+    if (typeof own === 'string' && own.startsWith('data:')) {
+      const end = own.search(/[;,]/);
+      return { ...p, defaultValue: end > 5 ? own.slice(5, end) : 'data' };
+    }
+    return { ...p, defaultValue: own as PropertyDescriptor['defaultValue'] };
+  };
 
   const pinTitle = (name: string, description?: string) => {
     const base = description ? `${name} (${description})` : name;
@@ -895,7 +924,7 @@ export const PartInspectorDialog: React.FC<PartInspectorDialogProps> = ({
                   {readOnlyProps.slice(0, 8).map((p) => (
                     <div className="pid-row pid-row--dim" key={p.name}>
                       <span className="pid-row-label">{p.label ?? p.name}</span>
-                      <span className="pid-row-value">{formatValue(p)}</span>
+                      <span className="pid-row-value">{formatValue(ownReadOnly(p))}</span>
                     </div>
                   ))}
                 </div>

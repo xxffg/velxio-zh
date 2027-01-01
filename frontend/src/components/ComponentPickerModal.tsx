@@ -36,6 +36,7 @@ import type { BoardKind } from '../types/board';
 import { BOARD_KIND_LABELS } from '../types/board';
 import { isProBoardKind } from '../lib/proBoardGate';
 import { matchesSearch } from '../utils/searchMatch';
+import { isLibraryChip, libraryChipDefaults } from '../utils/savedPartDefaults';
 import { boardSearchKeywords } from '../data/componentSearchKeywords';
 import {
   SUBCATEGORIES,
@@ -111,14 +112,14 @@ const BOARD_DESCRIPTIONS: Record<BoardKind, string> = {
   'esp32-c3': 'RISC-V single-core, WiFi+BLE, 22 GPIO (QEMU)',
   'xiao-esp32-c3': 'Seeed XIAO ESP32-C3 mini board (QEMU)',
   'aitewinrobot-esp32c3-supermini': 'ESP32-C3 SuperMini (QEMU)',
-  'stm32-bluepill': 'STM32F103C8 Cortex-M3, 64KB flash, 37 GPIO (QEMU)',
-  'stm32-blackpill': 'STM32F411CE Cortex-M4, 512KB flash, 50 GPIO (QEMU)',
-  'stm32-bluepill-f103cb': 'STM32F103CB Cortex-M3, 128KB flash, 37 GPIO (QEMU)',
-  'stm32-blackpill-f401': 'STM32F401CE Cortex-M4, 512KB flash, 50 GPIO (QEMU)',
-  'stm32-f4-discovery': 'STM32F407VG Cortex-M4, 1MB flash, 4 onboard LEDs (QEMU)',
-  'stm32-olimex-h405': 'Olimex STM32-H405, F405RG Cortex-M4, 1MB flash (QEMU)',
-  'stm32-netduino-plus2': 'Netduino Plus 2, STM32F405 Cortex-M4 (QEMU)',
-  'stm32-netduino2': 'Netduino 2, STM32F205 Cortex-M3 (QEMU, serial)',
+  'stm32-bluepill': 'STM32F103C8 Cortex-M3, 64KB flash, 37 GPIO',
+  'stm32-blackpill': 'STM32F411CE Cortex-M4, 512KB flash, 36 GPIO',
+  'stm32-bluepill-f103cb': 'STM32F103CB Cortex-M3, 128KB flash, 37 GPIO',
+  'stm32-blackpill-f401': 'STM32F401CE Cortex-M4, 512KB flash, 36 GPIO',
+  'stm32-f4-discovery': 'STM32F407VG Cortex-M4, 1MB flash, 4 onboard LEDs',
+  'stm32-olimex-h405': 'Olimex STM32-H405, F405RG Cortex-M4, 1MB flash',
+  'stm32-netduino-plus2': 'Netduino Plus 2, STM32F405 Cortex-M4, 1MB flash',
+  'stm32-netduino2': 'Netduino 2, STM32F205 Cortex-M3, 1MB flash',
   attiny85: '8-bit AVR, 8KB flash, 6 GPIO (browser)',
 };
 
@@ -1110,7 +1111,10 @@ const ComponentCard: React.FC<ComponentCardProps> = ({ component, onSelect, hove
     // or the M5Stack Chain matrix light/dark housing (mono). Same property
     // assignment DynamicComponent performs when the part is placed, so any
     // element that tolerates placement tolerates the preview.
-    for (const [key, val] of Object.entries(component.defaultValues ?? {})) {
+    const defaults = isLibraryChip(component)
+      ? libraryChipDefaults(component, ComponentRegistry.getInstance().getById('custom-chip'))
+      : (component.defaultValues ?? {});
+    for (const [key, val] of Object.entries(defaults)) {
       try {
         (element as any)[key] = val;
       } catch {
@@ -1134,6 +1138,19 @@ const ComponentCard: React.FC<ComponentCardProps> = ({ component, onSelect, hove
 
     thumbnailRef.current.innerHTML = '';
     thumbnailRef.current.appendChild(element);
+
+    // A custom chip's size follows its pins, two rows or thirty-two: a fixed
+    // factor shrank the four-pin breakout to a sliver and let a big saved chip
+    // overflow the card. It is fitted to the card instead, once drawn.
+    if (component.tagName === 'velxio-custom-chip') {
+      const box = thumbnailRef.current;
+      const w = parseFloat((element as HTMLElement).style.width);
+      const h = parseFloat((element as HTMLElement).style.height);
+      if (w > 0 && h > 0 && box.clientWidth > 0 && box.clientHeight > 0) {
+        const fit = Math.min(1.3, (box.clientWidth - 12) / w, (box.clientHeight - 8) / h);
+        (element as HTMLElement).style.transform = `scale(${fit})`;
+      }
+    }
 
     return () => {
       if (thumbnailRef.current) {

@@ -1,6 +1,12 @@
 import { deviceFiles } from '../utils/projectOnlyFiles';
 import { create } from 'zustand';
-import { decideEngine, deferUntilInstantEngine, getInstantEngine } from '../lib/instantEngine';
+import {
+  cancelDeferredStart,
+  decideEngine,
+  deferUntilInstantEngine,
+  getInstantEngine,
+} from '../lib/instantEngine';
+import { boardStartAsked } from '../simulation/remoteBoardAutostart';
 import {
   areProBoardsSettled,
   getBoardSeedFiles,
@@ -16,15 +22,21 @@ import { RP2040Simulator } from '../simulation/RP2040Simulator';
 import { RiscVSimulator } from '../simulation/RiscVSimulator';
 import { Esp32C3Simulator } from '../simulation/Esp32C3Simulator';
 import { PinManager } from '../simulation/PinManager';
-import { ExternalPinScopeFeed } from '../simulation/externalPinScope';
+import { BridgeScopeFeed } from '../simulation/externalPinScope';
 import { SignalRouter } from '../simulation/SignalRouter';
 import { requestElectricalResolve } from '../simulation/spice/electricalResolveHook';
+import { boardPinGroupFor } from '../simulation/spice/boardPinGroups';
+import { applyPinDac } from '../simulation/pinDac';
+import { seedPull } from '../simulation/pullSeeds';
+import { fromSolve } from '../simulation/solvedLevels';
+import type { BridgeDesk, ReadBackDesk, ReadBackSeat } from '../simulation/readBack/seat';
 import { ledcSignalForChannel } from '../simulation/esp32-signals';
 import type { Wire, WireInProgress, WireEndpoint } from '../types/wire';
 import type { BoardKind, BoardInstance, LanguageMode, WifiStatus } from '../types/board';
 import {
   BOARD_KIND_FQBN,
   BOARD_SUPPORTS_ESPIDF,
+  readWaitingFiles,
   BOARD_SUPPORTS_MICROPYTHON,
   EMULATED_WIFI_SSIDS,
   isKnownBoardKind,
@@ -32,28 +44,49 @@ import {
   isStm32BoardKind,
 } from '../types/board';
 import { annotateSerialChunk } from '../utils/serialDiagnostics';
+import { bluetoothNote } from '../utils/bluetoothNote';
 import { blockedByBoardGate, reportBoardRunRefused } from '../lib/proBoardGate';
 import { getSerialTxInterceptor } from '../lib/proHardwareSerial';
 import { boardBox, boardSize, normalizeRotation, normalizeScale } from '../utils/boardGeometry';
+import { refusalText, savedProgramFor } from '../utils/firmwareLoader';
 import { calculatePinPosition } from '../utils/pinPositionCalculator';
-import { useOscilloscopeStore, type OscRun, type OscSample } from './useOscilloscopeStore';
+import {
+  useOscilloscopeStore,
+  type OscRun,
+  type OscSample,
+  type OscSeed,
+} from './useOscilloscopeStore';
 import { RaspberryPi3Bridge } from '../simulation/RaspberryPi3Bridge';
 import { PiBridgeShim } from '../simulation/PiBridgeShim';
 import { Esp32Bridge } from '../simulation/Esp32Bridge';
-import type { Ws2812Pixel } from '../simulation/Esp32Bridge';
+import type { PinDac, Ws2812Pixel } from '../simulation/Esp32Bridge';
 import { createEsp32Bridge } from '../simulation/Esp32BridgeFactory';
-import { Stm32Bridge, stm32PinNameToLinear } from '../simulation/Stm32Bridge';
+import { Stm32Bridge } from '../simulation/Stm32Bridge';
 import { createStm32Engine } from '../simulation/Stm32EngineFactory';
-import { STM32_LED } from '../components/velxio-components/Stm32BluePillElement';
-import { useEditorStore } from './useEditorStore';
+import { CHIP_GROUP_PREFIX, useEditorStore } from './useEditorStore';
 import { useProjectStore } from './useProjectStore';
+import {
+  boardlessProgram,
+  changeLanguageFiles,
+  dropIdleGroup,
+  fateOfProgram,
+  giveProgramBack,
+  hasWaitingFiles,
+  languageOn,
+  giveProgramToBoard,
+  handProgramOn,
+  isProgramFile,
+  programAfter,
+  programLanguage,
+  takeBoardlessProgram,
+} from '../utils/boardlessSketch';
 import {
   fingerprintSources,
   type BoardBuildSettings,
   type FingerprintFile,
 } from '../utils/sourceFingerprint';
 import { useVfsStore } from './useVfsStore';
-import { b64ToBytes, buildProjectSdImage, decodeSdFiles, bytesToB64 } from '../utils/sdCardFiles';
+import { buildProjectSdImage, cardFullNote, decodeSdFiles } from '../utils/sdCardFiles';
 import {
   autoWireColor,
   DEFAULT_WIRE_COLOR,
@@ -61,7 +94,9 @@ import {
   previewElbow,
 } from '../utils/wireUtils';
 import { computeWireSplit } from '../utils/wireSplit';
+import { isSamePin } from '../utils/wireStartPin';
 import { generateUUID } from '../utils/uuid';
+import { toOurFormat } from '../utils/savedProject';
 import {
   routeAroundObstacles,
   collectComponentObstacles,
@@ -88,7 +123,7 @@ import {
   type BoardSeatPlan,
 } from '../utils/boardSeat';
 import { createSerialBatcher } from './serialBatcher';
-import { emitSerialTap } from './serialTap';
+import { emitSerialTap, emitSimulatorNote } from './serialTap';
 import { applySerialWireDisplay, applySerialWireTransmit, nominalBaud } from './serialWire';
 import type { SerialLink } from './serialWire';
 
@@ -121,6 +156,7 @@ import {
   RemoteSpiLane,
   type HardwareBusSignal,
 } from '../simulation/buses';
+import { inputDoors } from '../simulation/buses/boardPins';
 import { RemoteI2cLane } from '../simulation/buses/remoteI2c';
 import { RemoteUartLane } from '../simulation/buses/remoteUart';
 import { I2cEchoListeners } from '../simulation/buses/i2cEchoListeners';
@@ -238,6 +274,12 @@ export type BoardType = BoardKind;
 export const DEFAULT_BOARD_POSITION = { x: 50, y: 50 };
 export const ARDUINO_POSITION = DEFAULT_BOARD_POSITION;
 
+/** The level a pad's own pull gives it with nothing outside on it; none when it floats. */
+function pullLevel(pins: PinManager, pin: number): boolean | undefined {
+  const pull = pins.getPinPull(pin);
+  return pull === 0 ? undefined : pull === 1;
+}
+
 // ── Lightweight shim wrapping Esp32Bridge so component simulations (DHT22, etc.)
 // can call setPinState / pinManager just like they would on a local simulator. ──
 // Exported for tests only: the ADC channel map below is chip-specific and was
@@ -253,13 +295,16 @@ export class Esp32BridgeShim {
   onPinChangeWithTime: ((pin: number, state: boolean, timeMs: number) => void) | null = null;
   onBaudRateChange: ((baud: number) => void) | null = null;
   /** Levels the circuit applies; the engine only reports the ones it drives. */
-  private externalScope = new ExternalPinScopeFeed(() => performance.now());
+  private readonly externalScope: BridgeScopeFeed;
   private bridge: Esp32Bridge;
 
-  /** The clock this board's scope samples are stamped on: the page's own,
-   *  as the bridge stamps its edges (see boardScopeClockMs). */
+  /** The clock this board's scope samples are stamped on (see boardScopeClockMs). */
   scopeClockMs(): number {
-    return performance.now();
+    return this.externalScope.clockMs();
+  }
+  /** See scopeUndrawnBusSignal. */
+  get scopeDrawsHardwareBuses(): boolean {
+    return this.externalScope.drawsHardwareBuses;
   }
 
   /**
@@ -312,6 +357,7 @@ export class Esp32BridgeShim {
 
   constructor(bridge: Esp32Bridge, pm: PinManager) {
     this.bridge = bridge;
+    this.externalScope = new BridgeScopeFeed(bridge);
     this.pinManager = pm;
     this.i2cLane = new RemoteI2cLane(bridge.boardId, bridge.boardKind);
     this.uartLane = new RemoteUartLane(bridge.boardId, bridge.boardKind, (unit, bytes) =>
@@ -373,6 +419,38 @@ export class Esp32BridgeShim {
   }
 
   /**
+   * Nothing in the circuit drives the pad any more (its wire was deleted): it
+   * goes back to its own pull, or floats. Optional call: a stand-in bridge may
+   * have nothing to let go of.
+   */
+  releasePinState(pin: number): void {
+    const pull = pullLevel(this.pinManager, pin);
+    this.bridge.releasePinEvent?.(pin, pull);
+    if (pull !== undefined) this.reportExternalLevel(pin, pull);
+  }
+
+  /** What the program reads through the circuit (simulation/readBack/), of an engine that can ask. */
+  seatReadBack(desk: ReadBackDesk): ReadBackSeat | null {
+    const bridge = this.bridge as { seatReadBack?: (desk: BridgeDesk) => ReadBackSeat | null };
+    const level = (pin: number, state: boolean) =>
+      fromSolve(() => this.reportExternalLevel(pin, state));
+    return bridge.seatReadBack?.({ ...desk, level }) ?? null;
+  }
+
+  /**
+   * The level the circuit has on the board's reset pad: LOW holds the chip in
+   * reset. A bridge whose engine has the pin takes it, running or not.
+   */
+  setResetPin(level: boolean): void {
+    (this.bridge as { setResetPin?: (level: boolean) => void }).setResetPin?.(level);
+  }
+
+  /** The board's supply, in volts, which its ADC converts against (partUtils.analogRailVolts). */
+  get analogRail(): number {
+    return boardPinGroupFor(this.bridge.boardKind).vcc;
+  }
+
+  /**
    * Show the oscilloscope a level the CIRCUIT applied.
    *
    * The engine reports `gpio_change` when the FIRMWARE drives a pad; an
@@ -381,8 +459,6 @@ export class Esp32BridgeShim {
    * ever (see simulation/externalPinScope). Skipped when the bridge dropped
    * the injection because a backend sensor owns that line — reporting a level
    * that was never applied is the one thing worse than reporting none.
-   * `performance.now()` is deliberate: it is the clock the bridge stamps its
-   * own edges with.
    */
   private reportExternalLevel(pin: number, state: boolean): void {
     if (this.bridge.ownsSensorPin(pin)) return;
@@ -397,10 +473,7 @@ export class Esp32BridgeShim {
     // setPinState is the model). Same gates as the scope: not for a pad the
     // guest drives, nor for a line a backend sensor owns.
     this.pinManager.triggerPinChange(pin, state, 'external');
-    // The store hands the scope callback to the BRIDGE (that is where the
-    // engine's own edges arrive), so that is the sink to reach for; the
-    // shim's own slot is honoured first for the tests that fill it.
-    this.externalScope.emit(this.onPinChangeWithTime ?? this.bridge.onPinChangeWithTime, pin, state);
+    this.externalScope.emit(this.onPinChangeWithTime, pin, state);
   }
 
   /**
@@ -505,8 +578,8 @@ export class Esp32BridgeShim {
       slot && slot.bus === 'spi' && slot.sck !== undefined
         ? { sck: slot.sck, mosi: slot.mosi, miso: slot.miso, cs: slot.csPin }
         : null;
-    const b64 = this.bridge.sdImageB64;
-    if (!pins || !b64) {
+    const image = this.bridge.sdImage;
+    if (!pins || !image) {
       this.sdHandle?.();
       this.sdHandle = null;
       this.sdCard = null;
@@ -514,14 +587,8 @@ export class Esp32BridgeShim {
       return;
     }
     if (!this.sdCard) {
-      try {
-        const image = b64ToBytes(b64);
-        this.sdImageBytes = image.length;
-        this.sdCard = new SdSpiCard(image);
-      } catch (e) {
-        console.warn('[microsd] the board slot image could not be read', e);
-        return;
-      }
+      this.sdImageBytes = image.length;
+      this.sdCard = new SdSpiCard(image);
       this.sdCard.setCs(false);
     }
     const card = this.sdCard;
@@ -772,6 +839,41 @@ export class Esp32BridgeShim {
     return true;
   }
 
+  /** The pins the chip has an analog output (a DAC) on, on an engine that has it too. */
+  get analogOutputs(): readonly number[] {
+    return (this.bridge as unknown as { analogOutputs?: readonly number[] }).analogOutputs ?? [];
+  }
+
+  /**
+   * The ADC pad `pin` is on one wire with `output`, a pin that an analog output
+   * of the chip holds: a conversion reads what the output is at by then, where
+   * a solve has what it was at some time ago. False on an engine with no way
+   * to do it: the pad then takes the solve's voltage, as any other.
+   */
+  followAnalogOutput(pin: number, output: number): boolean {
+    const channel = this.adcChannelForPin(pin);
+    if (channel < 0) return false;
+    const b = this.bridge as unknown as { followAdc?: (channel: number, gpio: number) => boolean };
+    return b.followAdc?.(channel, output) ?? false;
+  }
+
+  /**
+   * Nothing feeds this ADC pad any more: its voltage goes, and a signal that
+   * repeats with it. An overlay's bridge may have a way to say so (`clearAdc`);
+   * for the QEMU worker it is the 0 V of a channel never fed.
+   */
+  clearAdcVoltage(pin: number): void {
+    const channel = this.adcChannelForPin(pin);
+    if (channel < 0) return;
+    const b = this.bridge as unknown as { clearAdc?: (channel: number) => void };
+    if (typeof b.clearAdc === 'function') {
+      b.clearAdc(channel);
+      return;
+    }
+    this.bridge.clearAdcWaveform(channel);
+    this.bridge.setAdc(channel, 0);
+  }
+
   /**
    * Push a 12-bit waveform LUT to QEMU for per-read ADC interpolation.
    * Call once per SPICE `.tran` solve; QEMU interpolates at every MMIO
@@ -839,6 +941,16 @@ export class Esp32BridgeShim {
     else this.sensorOwners.delete(pin);
   }
 
+  /**
+   * Does the worker run this part (its record is there)? It then drives the
+   * board's pads from the worker, where the tab does not see what it puts on
+   * them: connectDigitalInputsToMcu and connectAnalogInputsToMcu let go of no
+   * pad it is on. A custom chip is one, on a board that hosts them there.
+   */
+  hostsPart(componentId: string): boolean {
+    return [...this.sensorOwners.values()].includes(componentId);
+  }
+
   /** Pins a backend-emulated single-wire sensor drives itself. The generic
    *  seam connectDigitalInputsToMcu asks before thresholding a pin into the
    *  guest — see simulation/partPinOwnership for the same rule on the part
@@ -882,7 +994,7 @@ export class Esp32BridgeShim {
     const pins: import('../simulation/buses').BoardPins = {
       onPinChange: (pin, cb) => this.pinManager.onPinChange(pin, cb),
       peekPinState: (pin) => this.pinManager.peekPinState(pin),
-      driveInput: (pin, level) => this.setPinState(pin, level),
+      ...inputDoors(this),
       // The net a software I2C bus puts its pull-ups on (softI2c.ts): an
       // ESP32 says it released a line on the direction channel only.
       pinHost: this.pinManager,
@@ -939,13 +1051,13 @@ export class Esp32BridgeShim {
     }
   }
 
-  /** A rebuilt board gets a fresh shim; the parts on the canvas do NOT
-   *  re-attach (their closures hold the old shim), so the new shim re-plays
-   *  what the old one had. */
+  /** A rebuilt board gets a fresh shim. The parts on the canvas attach to it
+   *  when the canvas renders next (DynamicComponent: the simulator of their
+   *  board was built anew); until then their closures hold the old shim, so
+   *  the new one starts with what the old one had. */
   adoptPartsFrom(prev: Esp32BridgeShim): void {
-    // A NeoPixel part subscribed to the OLD shim and will not re-attach for a
-    // bridge rebuild, so without this the pixel goes black on the first
-    // recompile and never comes back.
+    // A NeoPixel part subscribed to the OLD shim: without this its pixel is
+    // black from a bridge rebuild until the part is attached again.
     for (const [pin, sink] of prev.ws2812Sinks) this.ws2812Sinks.set(pin, sink);
     // SPI and I2C need nothing here: a device is on the board's bus because
     // its pins are on a controller's nets, and the fabric holds that binding
@@ -1029,6 +1141,16 @@ function makePinPwmHandler(boardId: string) {
     if (!boardPm) return;
     applyPinPwm(boardPm, pwm.gpio, pwm.duty_pct, pwm.freq_hz);
     scopePinPwm(boardId, boardPm, pwm.gpio, pwm.duty_pct, pwm.freq_hz);
+  };
+}
+
+/** An analog output of the chip on a pin (Esp32Bridge.onPinDac). */
+function makePinDacHandler(boardId: string) {
+  return (dac: PinDac) => {
+    const boardPm = pinManagerMap.get(boardId);
+    if (!boardPm) return;
+    const board = useSimulatorStore.getState().boards.find((b) => b.id === boardId);
+    applyPinDac(boardPm, board?.boardKind ?? '', dac);
   };
 }
 
@@ -1154,12 +1276,21 @@ function makePinPullHandler(boardId: string) {
     // pinNetMap, so connectDigitalInputsToMcu never drives it and the
     // guest read 0 forever. On wired+sourced nets the connector overrides
     // with the solved level right after, so the "mis-wired button still
-    // works" bug does NOT come back: the solve remains authoritative.
-    if (pull !== 0 && !pm?.getOutputPins().has(gpio)) {
+    // works" bug does NOT come back: the solve remains authoritative. A pad
+    // the circuit holds whatever its pull, by a wire, a closed contact or a
+    // resistor, has nothing to wait for (seedPull).
+    // An engine that says it reads its own pulls (`readsOwnPulls`) needs none
+    // of it, and loses by it: a pull that comes and goes inside one pinMode
+    // would leave its level behind, and so would the one a 10 kohm resistor
+    // of the board beats.
+    const bridge = (stm32BridgeMap.get(boardId) ?? esp32BridgeMap.get(boardId)) as
+      | { readsOwnPulls?: boolean }
+      | undefined;
+    if (pull !== 0 && !bridge?.readsOwnPulls && !pm?.getOutputPins().has(gpio)) {
       const sim = simulatorMap.get(boardId) as
         | { setPinState?: (pin: number, state: boolean) => void }
         | undefined;
-      sim?.setPinState?.(gpio, pull === 1);
+      if (sim?.setPinState) sim.setPinState(gpio, seedPull(sim, gpio, pull === 1));
     }
     requestElectricalResolve();
   };
@@ -1186,13 +1317,17 @@ class Stm32BridgeShim {
   onPinChangeWithTime: ((pin: number, state: boolean, timeMs: number) => void) | null = null;
   onBaudRateChange: ((baud: number) => void) | null = null;
   /** Levels the circuit applies; the worker only reports the ones it drives. */
-  private externalScope = new ExternalPinScopeFeed(() => performance.now());
+  private readonly externalScope: BridgeScopeFeed;
   private bridge: Stm32Bridge;
   private _i2cTransactionListeners = new I2cEchoListeners();
 
   /** The clock this board's scope samples are stamped on (see boardScopeClockMs). */
   scopeClockMs(): number {
-    return performance.now();
+    return this.externalScope.clockMs();
+  }
+  /** See scopeUndrawnBusSignal. */
+  get scopeDrawsHardwareBuses(): boolean {
+    return this.externalScope.drawsHardwareBuses;
   }
 
   /** The board's SPI lane: the STM32 runs in a backend QEMU worker, so its
@@ -1212,6 +1347,7 @@ class Stm32BridgeShim {
 
   constructor(bridge: Stm32Bridge, pm: PinManager) {
     this.bridge = bridge;
+    this.externalScope = new BridgeScopeFeed(bridge);
     this.pinManager = pm;
     this.i2cLane = new RemoteI2cLane(bridge.boardId, bridge.boardKind);
     this.uartLane = new RemoteUartLane(bridge.boardId, bridge.boardKind, (unit, bytes) =>
@@ -1254,14 +1390,18 @@ class Stm32BridgeShim {
   setPinState(pin: number, state: boolean): void {
     this.bridge.sendPinEvent(pin, state);
     // …and tell the scope, which otherwise only ever hears the edges the
-    // firmware drives (see simulation/externalPinScope). The sink lives on the
-    // bridge, where the worker's own edges arrive, and carries the same
-    // `performance.now()` clock they are stamped with.
+    // firmware drives (see simulation/externalPinScope).
     if (this.pinManager.getOutputPins().has(pin)) return;
     // And the wire's level channel, as on every other board (see the ESP32
     // shim above): a chip in this tab watching the pin reads it there.
     this.pinManager.triggerPinChange(pin, state, 'external');
-    this.externalScope.emit(this.onPinChangeWithTime ?? this.bridge.onPinChangeWithTime, pin, state);
+    this.externalScope.emit(this.onPinChangeWithTime, pin, state);
+  }
+
+  /** Nothing in the circuit drives the pad any more; see Esp32BridgeShim.releasePinState. */
+  releasePinState(pin: number): void {
+    const pull = pullLevel(this.pinManager, pin);
+    if (pull !== undefined) this.setPinState(pin, pull);
   }
 
   /**
@@ -1312,6 +1452,11 @@ class Stm32BridgeShim {
    *  — see simulation/partPinOwnership for the same rule on the part side. */
   ownsPin(pin: number): boolean {
     return this.bridge.ownsSensorPin(pin);
+  }
+
+  /** Does the worker run this part? See Esp32BridgeShim.hostsPart. */
+  hostsPart(componentId: string): boolean {
+    return [...this.sensorOwners.values()].includes(componentId);
   }
 
   // ── Generic sensor registration (delegated to the backend QEMU worker) ──
@@ -1384,7 +1529,7 @@ class Stm32BridgeShim {
       ...this.remoteLane.binding({
         onPinChange: (pin, cb) => this.pinManager.onPinChange(pin, cb),
         peekPinState: (pin) => this.pinManager.peekPinState(pin),
-        driveInput: (pin, level) => this.setPinState(pin, level),
+        ...inputDoors(this),
       }),
       i2c: this.i2cLane.ports,
       uart: this.uartLane.ports,
@@ -1487,6 +1632,8 @@ const bridgeMap = new Map<string, RaspberryPi3Bridge>();
 const esp32BridgeMap = new Map<string, Esp32Bridge>();
 // STM32 bridge — created lazily, only when isStm32BoardKind(boardKind).
 const stm32BridgeMap = new Map<string, Stm32Bridge>();
+/** The instant engine's run each board is on (lib/instantEngine.ts). */
+const instantRuns = new Map<string, Promise<void> | undefined>();
 
 export const getBoardSimulator = (id: string) => simulatorMap.get(id);
 export const getBoardPinManager = (id: string) => pinManagerMap.get(id);
@@ -1525,13 +1672,67 @@ export function scopeUndrawnBusSignal(boardId: string, pin: number): HardwareBus
  * first edge (velxio/velxio-prod#196). null for a board that is not running
  * (every pad starts the run LOW) or keeps no clock.
  */
-export function scopeSeedFor(boardId: string, pin: number): { timeMs: number; state: boolean } | null {
+export function scopeSeedFor(boardId: string, pin: number): OscSeed | null {
   const board = useSimulatorStore.getState().boards.find((b) => b.id === boardId);
   if (!board?.running) return null;
   const timeMs = boardScopeClockMs(boardId);
   const pm = pinManagerMap.get(boardId);
   if (timeMs === null || !pm) return null;
-  return { timeMs, state: pm.getPinState(pin) };
+  const volts = pm.getPinVolts(pin)?.volts;
+  return { timeMs, state: pm.getPinState(pin), ...(volts === undefined ? {} : { volts }) };
+}
+
+/** The files of a board's sketch; the open ones for a board whose group has none. */
+function sketchFiles(board: BoardInstance) {
+  const { fileGroups, files } = useEditorStore.getState();
+  const own = fileGroups[board.activeFileGroupId];
+  return own?.length ? own : files;
+}
+
+/** Ahead of what the program prints: it uses Bluetooth, which the simulator does not have. */
+function noteBluetooth(board: BoardInstance): void {
+  const note = bluetoothNote(board.boardKind, sketchFiles(board));
+  if (note) appendSimulatorNote(board.id, note);
+}
+
+/**
+ * The image of a memory card at Run: the data files of the sketch of the board
+ * that reads it (null: of the board in the editor), and the files the user put
+ * on it, as the card's panel keeps them. That board's monitor names the files
+ * the card has no room for.
+ */
+export function projectSdImage(boardId: string | null, sdFiles: unknown): Uint8Array {
+  const { boards, activeBoardId } = useSimulatorStore.getState();
+  const board = boards.find((b) => b.id === (boardId ?? activeBoardId));
+  const files = board ? sketchFiles(board) : useEditorStore.getState().files;
+  return buildProjectSdImage(files, decodeSdFiles(sdFiles), {
+    onLeftOut: (names) => {
+      const note = cardFullNote(names);
+      // once: a card on the canvas is made again with every wire it gets
+      if (board && !board.serialOutput.includes(note)) appendSimulatorNote(board.id, note);
+    },
+  });
+}
+
+/**
+ * The image of the card in a board's OWN microSD slot; undefined for a board
+ * with none.
+ *
+ * It is made here because such a card has no component on the canvas to carry
+ * it. A card the user wired there is another one: it builds its own image in the
+ * part and reaches its bus through its own wires. One with no wire at all stands
+ * for the card in the slot, as it did before boards had a panel for theirs.
+ */
+function builtInSdImage(board: BoardInstance): Uint8Array | undefined {
+  if (getProBoard(board.boardKind)?.builtInSd === undefined) return undefined;
+  const { components, wires } = useSimulatorStore.getState();
+  const isWired = (id: string) =>
+    wires.some((w) => w.start.componentId === id || w.end.componentId === id);
+  const loose = components.find((c) => c.metadataId === 'microsd-card' && !isWired(c.id));
+  return projectSdImage(
+    board.id,
+    board.sdFiles?.length ? board.sdFiles : loose?.properties.sdFiles,
+  );
 }
 
 /** Upload a QEMU-Linux board's editor file group into the guest home and run
@@ -1786,7 +1987,17 @@ interface SimulatorState {
   boards: BoardInstance[];
   activeBoardId: string | null;
 
-  addBoard: (boardKind: BoardKind, x: number, y: number, explicitId?: string) => string;
+  /** `keepProgram`: a person adds this board, or an assistant for them. On a
+   *  canvas with no board it opens with the program that is there, if any,
+   *  and not with the example of its kind (utils/boardlessSketch.ts). A loader
+   *  or an importer, which brings the board's files, leaves it out. */
+  addBoard: (
+    boardKind: BoardKind,
+    x: number,
+    y: number,
+    explicitId?: string,
+    options?: { keepProgram?: boolean },
+  ) => string;
   /** Recreate an ESP32-family board's simulation bridge + shim through the
    *  Esp32BridgeFactory seam. Called by the pro overlay after it installs a
    *  factory (the overlay loads via async import, so a deep-linked example
@@ -1794,12 +2005,16 @@ interface SimulatorState {
    *  the same way through the Stm32EngineFactory seam. No-op (false) for any
    *  other kind or while the board is running. */
   rebuildEsp32Bridge: (boardId: string) => boolean;
-  /** Bumped every time rebuildEsp32Bridge swaps a board's bridge, or a board
-   *  whose kind registered late gets its simulation (#209). Whatever captured
-   *  the old bridge (a board's built-ins: its buttons, keyboard, speaker) keys
-   *  on it to re-attach against the new one. */
+  /** Bumped every time rebuildEsp32Bridge swaps a board's bridge, setBoardType
+   *  gives a board a new simulation (also when the kind stays the same: a
+   *  project imported over a board like its own), or a board whose kind
+   *  registered late gets its simulation (#209). Whatever captured the old
+   *  bridge (a board's built-ins: its buttons, keyboard, speaker) keys on it
+   *  to re-attach against the new one. */
   esp32BridgeEpoch: number;
-  removeBoard: (boardId: string) => void;
+  /** `keepProgram`: a person removes it, and the program it holds stays in
+   *  the project (utils/boardlessSketch.ts, fateOfProgram). */
+  removeBoard: (boardId: string, options?: { keepProgram?: boolean; to?: string | null }) => void;
   /** Reload the entire workspace from a saved project payload. Tears down
    *  all current boards, recreates them with their saved IDs (so wire
    *  endpoints remain valid), restores file groups, components, wires. */
@@ -1884,6 +2099,8 @@ interface SimulatorState {
    * settings in `buildSettings`), so code typed while it compiled makes it
    * stale; without them the live sources and settings stand in. `sourceHash`
    * carries a fingerprint already taken (the same build, into another runtime).
+   * Throws when the board's loader does not take the program: the board keeps
+   * the one it had.
    */
   compileBoardProgram: (boardId: string, program: string, extras?: {
     wifiRewritten?: boolean;
@@ -1956,6 +2173,9 @@ interface SimulatorState {
 
   // ── ESP32 crash notification ─────────────────────────────────────────────
   esp32CrashBoardId: string | null;
+  /** What the engine said when it failed; null for a crash that the server's engine reads in what
+   *  the firmware prints. */
+  esp32CrashReason: string | null;
   dismissEsp32Crash: () => void;
 
   // ── Components ──────────────────────────────────────────────────────────
@@ -2017,7 +2237,12 @@ interface SimulatorState {
   updateWireInProgress: (x: number, y: number) => void;
   addWireWaypoint: (x: number, y: number) => void;
   setWireInProgressColor: (color: string) => void;
-  finishWireCreation: (endpoint: WireEndpoint) => void;
+  /**
+   * End the wire in the hand on `endpoint`. Answers the wire it made, or null
+   * when it made none: no wire in the hand, or an end on the pin it starts from
+   * (utils/wireStartPin), which leaves the wire in the hand as it was.
+   */
+  finishWireCreation: (endpoint: WireEndpoint) => Wire | null;
   cancelWireCreation: () => void;
   updateWirePositions: (componentId: string) => void;
   recalculateAllWirePositions: () => void;
@@ -2193,7 +2418,9 @@ const INITIAL_BOARD: BoardInstance = {
 // ~200 Hz emit ~600 bytes/s, and a raw `set()` per byte overwhelms React's
 // useSyncExternalStore reconciliation (→ "Maximum update depth exceeded").
 // The batcher coalesces chunks per animation frame (≤60 Hz), grouped by board.
-const { append: appendSerial } = createSerialBatcher((perBoard) => {
+// Whoever empties a monitor calls flushSerial() first: what waits for the frame
+// is as old as the rest, and would come back after it.
+const { append: appendSerial, flushNow: flushSerial } = createSerialBatcher((perBoard) => {
   for (const [id, raw] of perBoard) emitSerialTap(id, raw);
   useSimulatorStore.setState((s) => {
     let globalOut = s.serialOutput;
@@ -2230,16 +2457,36 @@ export function appendHardwareSerial(boardId: string, chunk: string): void {
  * would show (an e-paper that refreshed blank because the picture went to the
  * wrong RAM plane). The Circuit check carries the same sentence, but it is
  * read at the NEXT Run; this is read while the blank panel is on screen.
+ * `kind`: 'error' for one that says why the board's run ends there.
+ *
+ * It is no byte of the board's UART: the raw tap does not hear it (a consumer
+ * that waits for what the firmware prints must not take ours for it), and a
+ * monitor set to another baud rate still shows it as it is.
  */
-export function appendSimulatorNote(boardId: string, text: string): void {
+export function appendSimulatorNote(
+  boardId: string,
+  text: string,
+  kind: 'note' | 'error' = 'note',
+): void {
   const line = `\r\n[Velxio] ${text}\r\n`;
   // A Linux board's console is a terminal fed by the bridge's serial callback,
   // not by the store: a note that only lands in serialOutput stays invisible
   // there until the terminal is mounted again. Send it down the path the
   // guest's own bytes take; that callback appends to the store as well.
   const onSerial = bridgeMap.get(boardId)?.onSerialData;
-  if (onSerial) onSerial(line);
-  else appendSerial(boardId, line);
+  if (onSerial) {
+    onSerial(line);
+  } else {
+    // What the firmware printed before it comes before it.
+    flushSerial();
+    useSimulatorStore.setState((s) => ({
+      boards: s.boards.map((b) =>
+        b.id === boardId ? { ...b, serialOutput: b.serialOutput + line } : b,
+      ),
+      ...(s.activeBoardId === boardId ? { serialOutput: s.serialOutput + line } : {}),
+    }));
+  }
+  emitSimulatorNote(boardId, { kind, text });
 }
 
 // ── Store ─────────────────────────────────────────────────────────────────
@@ -2291,13 +2538,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       }
     };
     // Whether a sample for this pin would land anywhere. A producer whose
-    // timestamp costs something (the in-browser engines read
-    // performance.now() per edge, a few hundred ns in some browsers, times
-    // millions of edges on a bit-banged bus) asks first; the answer is the
-    // same test the feed runs, so skipping it drops nothing. The bus
-    // synthesizers ask on every Wire or SPI step (simulation/busScope.ts),
-    // so the board's watched pins are kept as a set, rebuilt when the
-    // channel list changes.
+    // timestamp costs something (times millions of edges on a bit-banged
+    // bus) asks first; the answer is the same test the feed runs, so
+    // skipping it drops nothing. The bus synthesizers ask on every Wire or
+    // SPI step (simulation/busScope.ts), so the board's watched pins are
+    // kept as a set, rebuilt when the channel list changes.
     let seenChannels: unknown = null;
     let watched = new Set<number>();
     const wants = (pin: number): boolean => {
@@ -2329,6 +2574,28 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     return Object.assign(feed, { wants, runs });
   }
 
+  /**
+   * Handler for the end of a bridge's run: its board has stopped. Not once
+   * another bridge has the board. A socket closes a while after it is told to,
+   * and the bridge that took over (rebuildEsp32Bridge, setBoardType) can be
+   * running by then: the board was shown as stopped, with no Stop, over a
+   * program that ran on.
+   */
+  function makeRunOverHandler(
+    id: string,
+    bridges: ReadonlyMap<string, unknown>,
+    bridge: unknown,
+  ): () => void {
+    return () => {
+      if (bridges.get(id) !== bridge) return;
+      set((s) => {
+        const boards = s.boards.map((b) => (b.id === id ? { ...b, running: false } : b));
+        const isActive = s.activeBoardId === id;
+        return { boards, ...(isActive ? { running: false } : {}) };
+      });
+    };
+  }
+
   // Create + fully wire the simulation bridge and shim for an ESP32-family
   // board. Shared by addBoard and rebuildEsp32Bridge: the pro overlay rebuilds
   // a board's bridge when it installs an Esp32BridgeFactory AFTER the board
@@ -2336,15 +2603,15 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
   // deep-linked example can call addBoard before the factory exists and would
   // otherwise silently keep the stock QEMU bridge.
   /**
-   * Handler for a backend `error` on a QEMU-Linux (Pi family) or STM32
-   * socket. The message is the server's answer to a start that will not
+   * Handler for the `error` of a board's bridge (a Linux board's, an STM32's,
+   * an ESP32's). The message is the server's answer to a start that will not
    * happen — the board is Pro-gated for this session, a quota ran out,
    * the box is full — and until 2026-09 it went nowhere: the bridges have
    * an onError slot, nothing filled it, so the UI showed a board that was
-   * "running" and a terminal that never booted. Same treatment as the ESP32
-   * branch: write it to the serial monitor, stop the board, open the
-   * monitor. Then tell the gate's owner (an overlay keys its verdict on
-   * state the server just contradicted).
+   * "running" and a terminal that never booted. An engine in the tab says
+   * there why it could not go on. Write it to the serial monitor, stop the
+   * board, open the monitor. Then tell the gate's owner (an overlay keys its
+   * verdict on state the server just contradicted).
    *
    * `disconnect` closes the bridge's socket. The server refuses without
    * closing, and both bridges send their start message from `onopen` and
@@ -2356,12 +2623,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
   function makeRunRefusedHandler(
     id: string,
     boardKind: BoardKind,
-    serialCallback: (ch: string) => void,
     disconnect: () => void,
   ): (message: string, code?: string) => void {
     return (message: string, code?: string) => {
       console.error(`[${boardKind}:${id}] ${message}`);
-      serialCallback(`\r\n[Velxio] ${message}\r\n`);
+      appendSimulatorNote(id, message, 'error');
       set((s) => {
         const boards = s.boards.map((b) => (b.id === id ? { ...b, running: false } : b));
         const isActive = s.activeBoardId === id;
@@ -2378,6 +2644,46 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       }
       reportBoardRunRefused({ boardId: id, kind: boardKind, message, code });
     };
+  }
+
+  /** The program the store keeps of a board. MicroPython leaves a mark in its place, which is none. */
+  const keptProgram = (board?: BoardInstance): string | null =>
+    board?.compiledProgram === 'micropython-loaded' ? null : (board?.compiledProgram ?? null);
+
+  /**
+   * Gives a bridge with no program the one the store kept (after a page
+   * refresh, say). False for one the board cannot run: this Run ends with the
+   * reason in the serial monitor, and the next one compiles.
+   */
+  function restoreProgram(
+    board: BoardInstance,
+    bridge: Pick<Esp32Bridge | Stm32Bridge, 'hasFirmware' | 'loadFirmware'>,
+  ): boolean {
+    const program = keptProgram(board);
+    if (!program || bridge.hasFirmware()) return true;
+    try {
+      bridge.loadFirmware(savedProgramFor(board.boardKind, program));
+      return true;
+    } catch (err) {
+      get().updateBoard(board.id, { compiledProgram: null });
+      makeRunRefusedHandler(board.id, board.boardKind, () => {})(
+        refusalText(err),
+        'firmware_refused',
+      );
+      return false;
+    }
+  }
+
+  /**
+   * What an ESP32's bridge says of a run, wherever the bridge is made: a line
+   * of ours, the end of the run with its reason, a crash for the notice on the
+   * canvas.
+   */
+  function wireRunReports(id: string, boardKind: BoardKind, bridge: Esp32Bridge): void {
+    bridge.onNote = (text) => appendSimulatorNote(id, text);
+    bridge.onError = makeRunRefusedHandler(id, boardKind, () => bridge.disconnect());
+    bridge.onCrash = ({ message }) =>
+      set({ esp32CrashBoardId: id, esp32CrashReason: typeof message === 'string' ? message : null });
   }
 
   /**
@@ -2404,9 +2710,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         serialCallback(ch);
         // Cross-board routing now handled by Interconnect (see bind below).
       };
-      bridge.onError = makeRunRefusedHandler(id, boardKind, serialCallback, () =>
-        bridge.disconnect(),
-      );
+      bridge.onError = makeRunRefusedHandler(id, boardKind, () => bridge.disconnect());
       bridge.onPinChange = (gpioPin, state) => {
         // Feed the guest's GPIO writes into this board's PinManager so they
         // reach wired components and the SPICE solver (the LED brightness
@@ -2512,55 +2816,40 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     } else if (isEsp32Kind(boardKind)) {
       wireEsp32Board(id, boardKind, pm);
     } else if (isStm32BoardKind(boardKind)) {
-      // Onboard-LED pin + polarity per board kind. Blue/Black Pill drive PC13
-      // active-LOW; the F4 Discovery / Olimex / Netduino boards drive their LED
-      // active-HIGH on a different port pin (see STM32_LED).
-      const ledCfg = STM32_LED[boardKind] ?? { pin: 'PC13', activeLow: true };
-      const ledLinear = stm32PinNameToLinear(ledCfg.pin);
-      const paintLed = (gpioPin: number, state: boolean) => {
-        if (gpioPin !== ledLinear) return;
-        const dom = document.getElementById(id) as (HTMLElement & { led?: boolean }) | null;
-        if (dom && 'led' in dom) dom.led = ledCfg.activeLow ? !state : !!state;
-      };
       // An overlay may run this board in the tab (Stm32EngineFactory): wired
       // as an in-tab ESP32 engine is, kept where every STM32 bridge is kept.
       const engine = createStm32Engine(id, boardKind);
       if (engine) {
         wireEsp32Board(id, boardKind, pm, engine, stm32BridgeMap as unknown as Map<string, Esp32Bridge>);
-        engine.onError = makeRunRefusedHandler(id, boardKind, serialCallback, () =>
-          engine.disconnect(),
-        );
-        // The crash notice of wireEsp32Board is about an ESP32.
-        engine.onCrash = (data) =>
-          serialCallback(`\r\n[Velxio] ${String(data['message'] ?? 'The firmware crashed.')}\r\n`);
-        const pinChanged = engine.onPinChange;
-        engine.onPinChange = (gpioPin, state) => {
-          pinChanged?.(gpioPin, state);
-          paintLed(gpioPin, state);
+        // The crash notice of wireEsp32Board is about an ESP32. The engine
+        // said the fault when it happened (onNote); this is the firmware's
+        // end, after the last it printed.
+        engine.onCrash = (data) => {
+          flushSerial();
+          const text = String(data['message'] ?? 'The firmware crashed.');
+          emitSimulatorNote(id, { kind: 'crash', text });
         };
         return;
       }
       const bridge = new Stm32Bridge(id, boardKind);
       bridge.onSerialData = serialCallback;
-      bridge.onError = makeRunRefusedHandler(id, boardKind, serialCallback, () =>
-        bridge.disconnect(),
-      );
+      const refused = makeRunRefusedHandler(id, boardKind, () => bridge.disconnect());
+      // As makeRunOverHandler: a bridge that lost the board has nothing to say of it.
+      bridge.onError = (message, code) => {
+        if (stm32BridgeMap.get(id) === bridge) refused(message, code);
+      };
       bridge.onPinChange = (gpioPin, state) => {
         const boardPm = pinManagerMap.get(id);
         if (boardPm) boardPm.triggerPinChange(gpioPin, state, 'mcu');
-        paintLed(gpioPin, state);
       };
       bridge.onPinChangeWithTime = getOscilloscopeCallback(id);
+      // A pin the firmware made an input drives nothing, whatever it drove
+      // before: a scanned key matrix holds one row at a time.
+      bridge.onPinDir = (gpioPin, dir) => pinManagerMap.get(id)?.setPinDirection(gpioPin, dir);
       // Record the guest's internal pull so NetlistBuilder stamps the weak
       // resistor; the connector then drives the pin from the solved circuit.
       bridge.onPinPull = makePinPullHandler(id);
-      bridge.onDisconnected = () => {
-        set((s) => {
-          const boards = s.boards.map((b) => (b.id === id ? { ...b, running: false } : b));
-          const isActive = s.activeBoardId === id;
-          return { boards, ...(isActive ? { running: false } : {}) };
-        });
-      };
+      bridge.onDisconnected = makeRunOverHandler(id, stm32BridgeMap, bridge);
       stm32BridgeMap.set(id, bridge);
       // Shim so PartSimulationRegistry parts (I2C displays, sensors, SPI
       // panels) attach to this STM32 the same way they do on ESP32.
@@ -2654,12 +2943,19 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       }));
       // A build that finished while the board waited goes into the new runtime.
       const built = get().boards.find((b) => b.id === id);
-      if (built?.compiledProgram) {
+      const program = keptProgram(built);
+      if (!program) continue;
+      try {
         // Keep the build metadata when attaching the same program to a new runtime.
-        get().compileBoardProgram(id, built.compiledProgram, {
-          wifiRewritten: built.wifiRewritten,
-          sourceHash: built.compiledSourceHash,
+        get().compileBoardProgram(id, savedProgramFor(kind, program), {
+          wifiRewritten: built?.wifiRewritten,
+          sourceHash: built?.compiledSourceHash,
         });
+      } catch (err) {
+        // The boards behind it still get theirs, and this one's next Run compiles.
+        console.error(`[${kind}] ${id}: the board does not take its program:`, err);
+        get().updateBoard(id, { compiledProgram: null });
+        appendSimulatorNote(id, refusalText(err), 'error');
       }
     }
   }
@@ -2673,32 +2969,16 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
   ): void {
     // UART0 only, as in setBoardType: a bridge that names another UART is
     // talking to a peripheral on the header, not to the console. A bridge
-    // whose board has its console on another UART says which one it is.
+    // whose board has its console on another UART says which one it is, and
+    // its UART0 may be such a peripheral's. What names no UART comes from the
+    // one console the board has.
     const consoleOf = bridge as unknown as { isConsoleUart?: (uart: number) => boolean };
     const serialCallback = (ch: string, uart?: number) => {
-      const shown = uart && consoleOf.isConsoleUart ? consoleOf.isConsoleUart(uart) : !uart;
+      const shown = uart === undefined || (consoleOf.isConsoleUart?.(uart) ?? uart === 0);
       if (shown) appendSerial(id, ch);
     };
     bridge.onSerialData = serialCallback;
-    bridge.onError = (message: string) => {
-      // Surface backend/worker errors in the Serial Monitor so the user sees
-      // a clear reason instead of a board that silently never boots. The
-      // canonical case is an ESP32-S3 board: it compiles, but the bundled
-      // QEMU has no esp32s3 machine, so the worker reports a clear message
-      // here rather than crashing cryptically. Stop "running" and pop the
-      // monitor open so the note is visible immediately.
-      console.error(`[esp32:${id}] ${message}`);
-      serialCallback(`\r\n[Velxio] ${message}\r\n`);
-      set((s) => {
-        const boards = s.boards.map((b) => (b.id === id ? { ...b, running: false } : b));
-        const isActive = s.activeBoardId === id;
-        return {
-          boards,
-          serialMonitorOpen: true,
-          ...(isActive ? { running: false } : {}),
-        };
-      });
-    };
+    wireRunReports(id, boardKind, bridge);
     bridge.onPinChange = (gpioPin, state) => {
       const boardPm = pinManagerMap.get(id);
       if (boardPm) boardPm.triggerPinChange(gpioPin, state, 'mcu');
@@ -2707,19 +2987,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     // UART TX bits).  Mirrors what AVR/RP2040 simulators get for free
     // by passing the oscilloscope callback into createSimulator().
     bridge.onPinChangeWithTime = getOscilloscopeCallback(id);
-    bridge.onCrash = () => {
-      set({ esp32CrashBoardId: id });
-    };
-    bridge.onDisconnected = () => {
-      set((s) => {
-        const boards = s.boards.map((b) => (b.id === id ? { ...b, running: false } : b));
-        const isActive = s.activeBoardId === id;
-        return { boards, ...(isActive ? { running: false } : {}) };
-      });
-    };
+    bridge.onDisconnected = makeRunOverHandler(id, bridges, bridge);
     signalRouterMap.set(id, new SignalRouter());
     bridge.onLedcDuty = makeLedcDutyHandler(id);
     bridge.onPinPwm = makePinPwmHandler(id);
+    bridge.onPinDac = makePinDacHandler(id);
     bridge.onGpioRouting = makeGpioRoutingHandler(id);
     bridge.onGpioRoutingClear = makeGpioRoutingClearHandler(id);
     bridge.onPinPull = makePinPullHandler(id);
@@ -2762,7 +3034,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     // A shim may already exist for this id (tests recreate the same kind
     // after reset, or the pro overlay rebuilds the bridge). The parts on the
     // canvas subscribed to the OLD shim (their attach closures hold it) and
-    // will not re-attach for a bridge rebuild: carry over what they gave it.
+    // attach to this one only when the canvas renders next: carry over what
+    // they gave it.
     const existingShim = simulatorMap.get(id) as any;
     if (existingShim instanceof Esp32BridgeShim) {
       try {
@@ -2802,6 +3075,49 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
 
   // ── Legacy single-board PinManager (references initial board's pm) ───────
   const legacyPinManager = initialPm;
+
+  /**
+   * The flat fields of the store as they are while `board` is the selected
+   * one: they mirror it. A click on a board sets them all, and so does the
+   * removal of the selected board, for the one that takes its place: a field
+   * left out goes on telling of the board that was selected before.
+   */
+  const mirrorsOf = (board: BoardInstance) => ({
+    boardType: (isPiBoardKind(board.boardKind) ? 'arduino-uno' : board.boardKind) as BoardType,
+    boardPosition: { x: board.x, y: board.y },
+    simulator: simulatorMap.get(board.id) ?? null,
+    pinManager: pinManagerMap.get(board.id) ?? legacyPinManager,
+    running: board.running,
+    compiledHex: board.compiledProgram,
+    serialOutput: board.serialOutput,
+    serialBaudRate: board.serialBaudRate,
+    serialMonitorOpen: board.serialMonitorOpen,
+    remoteConnected:
+      bridgeMap.get(board.id)?.connected ?? esp32BridgeMap.get(board.id)?.connected ?? false,
+    remoteSocket: null,
+  });
+
+  /**
+   * Those fields while no board is on the canvas: those of no board, and not
+   * those of the last one that was removed. `pinManager` stays an object, and
+   * the same one each time: the stand-in that a part with no board is handed
+   * reads it, and the parts with no board reach each other through it.
+   * `boardType` and `boardPosition` are left as they were: a canvas with no
+   * board has no kind of its own, and a click on a board gives them its own.
+   * The first board that is put on the canvas does not: it is selected
+   * without a click (velxio/velxio-prod#780).
+   */
+  const mirrorsOfNoBoard = () => ({
+    simulator: null,
+    pinManager: legacyPinManager,
+    running: false,
+    compiledHex: null,
+    serialOutput: '',
+    serialBaudRate: 0,
+    serialMonitorOpen: false,
+    remoteConnected: false,
+    remoteSocket: null,
+  });
 
   // ── Boards on the breadboard (utils/boardSeat.ts) ────────────────────────
   /** A seat wire of `boardId`: a bb wire with the board on one end. */
@@ -3119,9 +3435,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // the flat `simulator` field — if it still holds that placeholder, the
       // whole part layer (I2C devices included) is talking to a simulator
       // nobody will ever run: the C6 gesture example booted with an empty
-      // engine I2C bus and every Wire transaction died. Re-sync the flat
-      // field so DynamicComponent's [simulator] effect re-attaches every
-      // part against the rebuilt shim.
+      // engine I2C bus and every Wire transaction died. DynamicComponent
+      // attaches the parts of a board again when its simulator is built anew,
+      // and hands the flat field to a part that reaches no board: keep that
+      // one in step for the selected board.
       if (get().activeBoardId === boardId) {
         set({
           simulator: (simulatorMap.get(boardId) ?? null) as never,
@@ -3132,7 +3449,13 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       return true;
     },
 
-    addBoard: (boardKind: BoardKind, x: number, y: number, explicitId?: string) => {
+    addBoard: (
+      boardKind: BoardKind,
+      x: number,
+      y: number,
+      explicitId?: string,
+      options?: { keepProgram?: boolean },
+    ) => {
       let id: string;
       if (explicitId) {
         id = explicitId;
@@ -3164,6 +3487,14 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
             ? 'espidf'
             : 'arduino';
 
+      // The first board a person adds takes the program the canvas has, in its
+      // language when it runs it. Any other opens with the example of its kind.
+      const program =
+        options?.keepProgram && get().boards.length === 0 ? takeBoardlessProgram() : null;
+      if (options?.keepProgram) dropIdleGroup(`group-${id}`);
+      const language = program && programLanguage(program.files);
+      const opensOnExample = !program?.files.some((f) => isProgramFile(f.name));
+
       const newBoard: BoardInstance = {
         id,
         boardKind,
@@ -3176,7 +3507,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         serialLink: undefined,
         serialMonitorOpen: false,
         activeFileGroupId: `group-${id}`,
-        languageMode: seededLanguage,
+        languageMode: language?.kinds.has(boardKind) ? language.mode : seededLanguage,
       };
 
       set((s) => {
@@ -3207,17 +3538,31 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // here — the editor's family default is an LED_BUILTIN blink / an
       // RPi.GPIO script, neither of which runs on such a board, so the very
       // first Run on a freshly placed board would fail. QEMU-Linux boards seed
-      // their guest script ('python'); everything else starts in Arduino mode.
-      const seedMode = isPiBoardKind(boardKind) ? 'python' : 'arduino';
-      useEditorStore
-        .getState()
-        .createFileGroup(`group-${id}`, getBoardSeedFiles(boardKind, seedMode));
+      // their guest script ('python'); the rest start in the language the board
+      // was given above. An ESP32-C5 opened in MicroPython with the Arduino
+      // blink in a sketch.ino, which nothing builds for it.
+      const seedMode = isPiBoardKind(boardKind) ? 'python' : seededLanguage;
+      if (opensOnExample) {
+        useEditorStore
+          .getState()
+          .createFileGroup(
+            `group-${id}`,
+            getBoardSeedFiles(boardKind, seedMode) ?? seededLanguage,
+            boardKind,
+          );
+      }
+      if (program) giveProgramToBoard(program, `group-${id}`);
       // The seed sketch includes the board's vendor library, so declare it in
       // the board's manifest (= the compile resolution scope) right away.
-      const seedLibs = getProBoard(boardKind)?.defaultLibraries;
-      if (seedLibs?.length) {
+      // A program that a removed board left comes with the libraries that
+      // board had declared for it.
+      const seedLibs = [
+        ...((opensOnExample ? getProBoard(boardKind)?.defaultLibraries : undefined) ?? []),
+        ...(program?.libraries ?? []),
+      ];
+      if (seedLibs.length) {
         set((s) => ({
-          boards: s.boards.map((b) => (b.id === id ? { ...b, libraries: [...seedLibs] } : b)),
+          boards: s.boards.map((b) => (b.id === id ? { ...b, libraries: [...new Set(seedLibs)] } : b)),
         }));
       }
       // If this board is now the active one (it's the first board, or the
@@ -3245,10 +3590,33 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       return id;
     },
 
-    removeBoard: (boardId: string) => {
+    removeBoard: (boardId: string, options?: { keepProgram?: boolean; to?: string | null }) => {
       const board = get().boards.find((b) => b.id === boardId);
+      const removedWasActive = get().activeBoardId === boardId;
       pendingBoardKinds.delete(boardId);
-      getBoardSimulator(boardId)?.stop();
+      // A board that leaves takes its run with it. A start that still waits
+      // for the engine in the tab is given up, and the script that engine runs
+      // for a Raspberry Pi is stopped, as the bridges below are disconnected:
+      // the board that comes under this id, of the project loaded next, is
+      // another, and the script went on over its pins.
+      cancelDeferredStart(boardId);
+      if (instantRuns.has(boardId)) {
+        instantRuns.delete(boardId);
+        // As with the PIO peripheral below: the board leaves the canvas
+        // whether the engine takes the stop well or not.
+        try {
+          getInstantEngine()?.stop(boardId);
+        } catch (error) {
+          console.warn(
+            `[${board?.boardKind ?? 'board'}] ${boardId}: its script was not stopped`,
+            error,
+          );
+        }
+      }
+      // Kept in hand: the map forgets it here, and its PIO peripheral is
+      // detached below.
+      const removed = getBoardSimulator(boardId);
+      removed?.stop();
       simulatorMap.delete(boardId);
       pinManagerMap.delete(boardId);
       signalRouterMap.delete(boardId);
@@ -3267,10 +3635,15 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         stm32Bridge.disconnect();
         stm32BridgeMap.delete(boardId);
       }
-      // Detach the PIO peripheral (it disconnects its own bridge).
-      const rpSim = getBoardSimulator(boardId);
-      if (rpSim instanceof RP2040Simulator) rpSim.detachPioPeripheral();
-      else if (isProBoardSimulator(rpSim)) rpSim.detachPioPeripheral?.();
+      // Detach the PIO peripheral (it disconnects its own bridge). The board
+      // leaves the canvas whether that goes well or not: half removed, it
+      // would be on the canvas with no simulator and no pins.
+      try {
+        if (removed instanceof RP2040Simulator) removed.detachPioPeripheral();
+        else if (isProBoardSimulator(removed)) removed.detachPioPeripheral?.();
+      } catch (error) {
+        console.warn(`[${board?.boardKind ?? 'board'}] ${boardId}: its PIO peripheral was not detached`, error);
+      }
       set((s) => {
         const boards = s.boards.filter((b) => b.id !== boardId);
         const activeBoardId =
@@ -3285,18 +3658,79 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         // `activeBoardId` above, but used to leave `running` stale — so
         // deleting the running/active board left the UI stuck in a fake
         // "running" state, and SimulatorCanvas's auto-start effect (which
-        // treats `running` as a master switch for remote boards) then spun
+        // then took `running` for a master switch of the remote boards) spun
         // a sibling board up. Re-derive it from whatever board is active
         // now (false if none remain).
         const nextActive = activeBoardId
           ? (boards.find((b) => b.id === activeBoardId) ?? null)
           : null;
         const running = nextActive ? nextActive.running : false;
-        return { boards, activeBoardId, wires, running };
+        // The other flat fields mirror the selected board too. The board that
+        // takes the place of the removed one is selected without a click, and
+        // gets them here as at a click. With no board left they are those of
+        // no board: the last one's stayed, and a part that reaches no board
+        // was handed its simulator. A chip counted its timers on that clock,
+        // which runs no more, so on a canvas whose boards had been removed a
+        // chip with a timer stood still (velxio/velxio-prod#432). A canvas
+        // that mounts on no board makes no simulator either: initSimulator.
+        const mirrors = !boards.length
+          ? mirrorsOfNoBoard()
+          : s.activeBoardId === boardId && nextActive
+            ? mirrorsOf(nextActive)
+            : {};
+        return { boards, activeBoardId, wires, running, ...mirrors };
       });
+      // The last board of a canvas that had a program before its first one
+      // leaves its files there. A board that a person removes leaves the
+      // program it holds whoever brought it: on the canvas when it is the
+      // last, on a board that has only its example when there is one
+      // (boardlessSketch.ts, fateOfProgram; velxio/velxio-prod#657).
+      const others = get().boards.map((b) => ({
+        id: b.id,
+        kind: b.boardKind,
+        groupId: b.activeFileGroupId,
+        running: b.running,
+        waiting: hasWaitingFiles(b),
+      }));
+      const fate =
+        board && options?.keepProgram ? fateOfProgram(board.activeFileGroupId, others, options.to) : null;
+      const kept = fate?.kind === 'stays' ? { ...fate.program, libraries: board?.libraries } : null;
+      const left = fate
+        ? kept
+        : board && others.length === 0
+          ? programAfter(board.activeFileGroupId)
+          : null;
       // Clean up file group in editor store
       if (board) {
         useEditorStore.getState().deleteFileGroup(board.activeFileGroupId);
+      }
+      if (fate?.kind === 'moves') {
+        const { program, to } = fate;
+        handProgramOn(program, to.groupId);
+        // The board runs the program in its language (fateOfProgram picked
+        // one that can), and builds it with the libraries it was written
+        // against. What it had compiled was its example.
+        const language = languageOn(to.kind, program.files);
+        const taken = program.files.some((f) => isProgramFile(f.name));
+        set((s) => ({
+          boards: s.boards.map((b) =>
+            b.id !== to.id || !taken
+              ? b
+              : {
+                  ...b,
+                  languageMode: language ?? b.languageMode,
+                  libraries: board?.libraries ? [...board.libraries] : b.libraries,
+                  compiledProgram: null,
+                  hasWifi: undefined,
+                  wifiRewritten: undefined,
+                },
+          ),
+          // The flat field is the selected board's: when the program went to
+          // that one, what it had built is gone there too.
+          ...(taken && s.activeBoardId === to.id ? { compiledHex: null } : {}),
+        }));
+        // The editor goes where the program went, not to the first board.
+        if (removedWasActive && get().activeBoardId !== to.id) get().setActiveBoardId(to.id);
       }
       // The removed board may have been the active one; activeBoardId was just
       // reassigned (above) to a remaining board, or null. Re-point the editor's
@@ -3306,6 +3740,14 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       if (newActiveId) {
         const nb = get().boards.find((b) => b.id === newActiveId);
         if (nb) useEditorStore.getState().setActiveGroup(nb.activeFileGroupId);
+      }
+      giveProgramBack(left);
+      // With no board and no program the editor is on no group: the section
+      // of a programmable chip took its place, and the next file created went
+      // into the chip's program.
+      if (fate && get().boards.length === 0 && !left) {
+        const editor = useEditorStore.getState();
+        if (editor.activeGroupId.startsWith(CHIP_GROUP_PREFIX)) editor.setActiveGroup('');
       }
       // ── Interconnect: drop board and rebuild routes ──────────────────
       icUnbindBoard(boardId);
@@ -3843,15 +4285,25 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       }
       const x = Math.round(pasted.x);
       const y = Math.round(pasted.y);
-      const id = get().addBoard(clip.boardKind as BoardKind, x, y);
+      // Onto a canvas with a program and no board, that program stays and the
+      // copy's code does not come: it is still in the clipboard. When the two
+      // are the same (the board copied, then removed), the copy's language and
+      // libraries are the program's.
+      const kept = get().boards.length === 0 ? (boardlessProgram()?.files ?? []) : [];
+      const same =
+        kept.length === clip.files.length &&
+        kept.every((f, i) => f.name === clip.files[i].name && f.content === clip.files[i].content);
+      const codeStays = !same && kept.some((f) => isProgramFile(f.name));
+      const id = get().addBoard(clip.boardKind as BoardKind, x, y, undefined, {
+        keepProgram: true,
+      });
       const patch: Partial<BoardInstance> = {
         rotation: clip.rotation || undefined,
-        languageMode: clip.languageMode,
         serialBaudRate: clip.serialBaudRate,
         boardOptions: clip.boardOptions,
         spiffsFiles: clip.spiffsFiles,
         sdFiles: clip.sdFiles,
-        libraries: clip.libraries,
+        ...(codeStays ? {} : { languageMode: clip.languageMode, libraries: clip.libraries }),
       };
       if (clip.name && clip.name.trim()) patch.name = `${clip.name} (copy)`;
       set((s) => ({
@@ -3861,11 +4313,12 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // default sketch; replace it with the copied files and folders.
       const gid = get().boards.find((b) => b.id === id)?.activeFileGroupId ?? `group-${id}`;
       const editor = useEditorStore.getState();
-      if (clip.files.length > 0) {
+      if (!codeStays && clip.files.length > 0) {
+        const brought = clip.files.filter((f) => !kept.some((k) => k.name === f.name));
         editor.deleteFileGroup(gid);
-        editor.createFileGroup(gid, clip.files);
+        editor.createFileGroup(gid, [...brought, ...kept]);
       }
-      if (clip.folders.length > 0) {
+      if (!codeStays && clip.folders.length > 0) {
         useEditorStore.setState((s) => ({
           folderGroups: { ...s.folderGroups, [gid]: [...clip.folders] },
         }));
@@ -3874,7 +4327,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       return { kind: 'board', id };
     },
 
-    loadProjectState: (payload) => {
+    loadProjectState: (saved) => {
+      // Not every project was saved by the editor: a part another program
+      // wrote its own way is read into ours before anything looks at it.
+      const payload = toOurFormat(saved);
       const {
         stopSimulation,
         removeBoard,
@@ -3917,6 +4373,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         if (b.spiffsFiles) patch.spiffsFiles = b.spiffsFiles;
         if (b.sdFiles?.length) patch.sdFiles = b.sdFiles;
         if (b.libraries && b.libraries.length) patch.libraries = b.libraries;
+        // What the board has waiting in other languages (#664).
+        const waiting = readWaitingFiles(b.otherLanguages);
+        if (waiting) patch.otherLanguages = waiting;
         if (Object.keys(patch).length > 0) {
           set((s) => ({
             boards: s.boards.map((bb) => (bb.id === b.id ? { ...bb, ...patch } : bb)),
@@ -4004,22 +4463,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     setActiveBoardId: (boardId: string) => {
       const board = get().boards.find((b) => b.id === boardId);
       if (!board) return;
-      set({
-        activeBoardId: boardId,
-        // Sync legacy flat fields to this board's values
-        boardType: (isPiBoardKind(board.boardKind) ? 'arduino-uno' : board.boardKind) as BoardType,
-        boardPosition: { x: board.x, y: board.y },
-        simulator: simulatorMap.get(boardId) ?? null,
-        pinManager: pinManagerMap.get(boardId) ?? legacyPinManager,
-        running: board.running,
-        compiledHex: board.compiledProgram,
-        serialOutput: board.serialOutput,
-        serialBaudRate: board.serialBaudRate,
-        serialMonitorOpen: board.serialMonitorOpen,
-        remoteConnected:
-          bridgeMap.get(boardId)?.connected ?? esp32BridgeMap.get(boardId)?.connected ?? false,
-        remoteSocket: null,
-      });
+      // Sync legacy flat fields to this board's values
+      set({ activeBoardId: boardId, ...mirrorsOf(board) });
       // Switch the editor to this board's file group
       useEditorStore.getState().setActiveGroup(board.activeFileGroupId);
     },
@@ -4047,38 +4492,26 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         // Fallback: browser-only RV32IMC emulation (no WiFi/BLE support).
         // Currently unreachable because isEsp32Kind() above includes C3 boards.
         const sim = getBoardSimulator(boardId);
-        if (sim instanceof Esp32C3Simulator) {
-          try {
-            sim.loadFlashImage(program);
-          } catch (err) {
-            console.error(`[Esp32C3Simulator] loadFlashImage failed for ${boardId}:`, err);
-            return;
-          }
-        }
+        if (sim instanceof Esp32C3Simulator) sim.loadFlashImage(program);
       } else {
         const sim = getBoardSimulator(boardId);
         if (sim && !isPiBoardKind(board.boardKind)) {
-          try {
-            // Only the firmware goes in. The I2C bus holds what the canvas
-            // wires to it and nothing else: a bus with no parts does not
-            // answer, and nothing is put on it that a real part at the same
-            // address, on this board or another, could collide with
-            // (board-buses D-010).
-            if (sim instanceof AVRSimulator) {
-              sim.loadHex(program);
-            } else if (sim instanceof RP2040Simulator) {
-              sim.loadBinary(program);
-            } else if (isProBoardSimulator(sim)) {
-              // Overlay-registered board: the overlay owns the whole load
-              // sequence (PIO/peripheral attach, binary format, board devices).
-              getProBoard(board.boardKind)?.loadFirmware?.(sim, program, {
-                boardKind: board.boardKind,
-                boardId,
-              });
-            }
-          } catch (err) {
-            console.error(`compileBoardProgram(${boardId}):`, err);
-            return;
+          // Only the firmware goes in. The I2C bus holds what the canvas
+          // wires to it and nothing else: a bus with no parts does not
+          // answer, and nothing is put on it that a real part at the same
+          // address, on this board or another, could collide with
+          // (board-buses D-010).
+          if (sim instanceof AVRSimulator) {
+            sim.loadHex(program);
+          } else if (sim instanceof RP2040Simulator) {
+            sim.loadBinary(program);
+          } else if (isProBoardSimulator(sim)) {
+            // Overlay-registered board: the overlay owns the whole load
+            // sequence (PIO/peripheral attach, binary format, board devices).
+            getProBoard(board.boardKind)?.loadFirmware?.(sim, program, {
+              boardKind: board.boardKind,
+              boardId,
+            });
           }
         }
       }
@@ -4109,7 +4542,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         const isActive = s.activeBoardId === boardId;
         return {
           boards,
-          ...(isActive ? { compiledHex: program, hexEpoch: s.hexEpoch + 1 } : {}),
+          // Every board's parts re-attach to its new MCU, the selected one or not.
+          hexEpoch: s.hexEpoch + 1,
+          ...(isActive ? { compiledHex: program } : {}),
         };
       });
     },
@@ -4395,7 +4830,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         const isActive = s.activeBoardId === boardId;
         return {
           boards,
-          ...(isActive ? { compiledHex: 'micropython-loaded', hexEpoch: s.hexEpoch + 1 } : {}),
+          hexEpoch: s.hexEpoch + 1,
+          ...(isActive ? { compiledHex: 'micropython-loaded' } : {}),
         };
       });
     },
@@ -4418,18 +4854,32 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // MicroPython run, where the source-scanning fallback never fires
       // (it only runs when hasWifi is undefined) — so a MicroPython WiFi
       // sketch on a reused board silently got no NIC at all (#262).
+      //
+      // The files that hold work wait on the board under the language they
+      // are in, and the ones that waited under this one come back in place of
+      // the starter (boardlessSketch.ts, changeLanguageFiles;
+      // velxio/velxio-prod#664). Asked for the language it is in, a board gets
+      // the starter as before: the assistant resets a board whose files do
+      // not fit its mode that way.
+      const changed = changeLanguageFiles(
+        board.activeFileGroupId,
+        board.languageMode ?? 'arduino',
+        mode,
+        board.otherLanguages,
+      );
       set((s) => ({
-        boards: s.boards.map((b) =>
-          b.id === boardId
-            ? {
-                ...b,
-                languageMode: mode,
-                compiledProgram: null,
-                hasWifi: undefined,
-                wifiRewritten: undefined,
-              }
-            : b,
-        ),
+        boards: s.boards.map((b) => {
+          if (b.id !== boardId) return b;
+          const { otherLanguages: _was, ...rest } = b;
+          return {
+            ...rest,
+            languageMode: mode,
+            compiledProgram: null,
+            hasWifi: undefined,
+            wifiRewritten: undefined,
+            ...(Object.keys(changed.waiting).length ? { otherLanguages: changed.waiting } : {}),
+          };
+        }),
       }));
 
       // Replace file group with appropriate default files and activate it.
@@ -4437,12 +4887,13 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // the MicroPython fallback is a Pico `Pin(25)` blink, which is a dead
       // pin on an M5Stack.
       const editorStore = useEditorStore.getState();
-      editorStore.deleteFileGroup(board.activeFileGroupId);
-      const modeSeed = getBoardSeedFiles(
-        board.boardKind,
-        mode === 'micropython' || mode === 'espidf' ? mode : 'arduino',
-      );
-      editorStore.createFileGroup(board.activeFileGroupId, modeSeed ?? mode);
+      if (!changed.back) {
+        const modeSeed = getBoardSeedFiles(
+          board.boardKind,
+          mode === 'micropython' || mode === 'espidf' ? mode : 'arduino',
+        );
+        editorStore.createFileGroup(board.activeFileGroupId, modeSeed ?? mode, board.boardKind);
+      }
       editorStore.setActiveGroup(board.activeFileGroupId);
     },
 
@@ -4451,15 +4902,15 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       const board = get().boards.find((b) => b.id === boardId);
       if (!board) return;
 
+      // Somebody asks for this board: a run the canvas had started for it is
+      // not the canvas's to stop from here on (remoteBoardAutostart.ts). Said
+      // before the gates below, whether or not this start goes through.
+      boardStartAsked(boardId);
+
       // A kind this build does not know has no simulation behind it (addBoard,
       // velxio/velxio-prod#209): say why nothing starts, before any gate.
       if (!isKnownBoardKind(board.boardKind)) {
-        const refuse = makeRunRefusedHandler(
-          boardId,
-          board.boardKind,
-          (ch) => appendSerial(boardId, ch),
-          () => {},
-        );
+        const refuse = makeRunRefusedHandler(boardId, board.boardKind, () => {});
         refuse(
           areProBoardsSettled()
             ? `The board "${board.boardKind}" is not available in this build of Velxio, so it cannot run.`
@@ -4486,6 +4937,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // projects never asked), so every path that starts a board comes
       // through here. Non-paid web users get the prompt instead of a run.
       if (blockedByBoardGate(board.boardKind, 'run')) return;
+
+      // The notice of a crash is of the run before.
+      if (get().esp32CrashBoardId === boardId) get().dismissEsp32Crash();
+
+      useOscilloscopeStore.getState().boardStarted(boardId);
 
       if (isPiBoardKind(board.boardKind)) {
         // A Run pressed while the overlay's engine is still loading waits for it.
@@ -4514,8 +4970,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           ...(s.activeBoardId === boardId ? { running: true } : {}),
         }));
         if (decision.engine === 'instant') {
-          const instant = getInstantEngine();
-          void instant?.run(boardId).finally(() => {
+          const run = getInstantEngine()?.run(boardId);
+          instantRuns.set(boardId, run);
+          void run?.finally(() => {
+            // Stopped, or started again since: the flag is not this run's any more.
+            if (instantRuns.get(boardId) !== run) return;
             set((s) => {
               const boards = s.boards.map((b) => (b.id === boardId ? { ...b, running: false } : b));
               const isActive = s.activeBoardId === boardId;
@@ -4621,56 +5080,28 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           // compiler's Arduino path did not until #260. Neither is authoritative
           // alone, and an OR cannot be talked out of a true by a stale or
           // narrower false — which is the direction that used to hurt.
-          const editorState = useEditorStore.getState();
-          const rawFiles = editorState.fileGroups[board.activeFileGroupId];
-          const boardFiles = rawFiles && rawFiles.length > 0 ? rawFiles : editorState.files;
+          //
           // Shared with loadMicroPythonProgram's stub decision so the two
           // cannot disagree about whether this sketch wants WiFi.
-          const hasWifi = (board.hasWifi ?? false) || sketchUsesWifi(boardFiles);
+          const hasWifi = (board.hasWifi ?? false) || sketchUsesWifi(sketchFiles(board));
           esp32Bridge.wifiEnabled = hasWifi;
 
-          // microSD: the BOARD's own slot gets its image here, because it has
-          // no component on the canvas to carry one. A card the user dropped
-          // on the canvas builds its own image in the part and reaches its bus
-          // through its own wires, so nothing about it belongs on the bridge.
-          //
-          // Until F4 this also shipped the image to the QEMU worker (`sd_card`
-          // in the start config) so a Python card of its own could serve it -
-          // a third hand-kept copy of the SD protocol. It does not any more:
-          // the slot is a device of the bus fabric like everything else and
-          // travels in the bus map, where ONE portable model answers beside
-          // the guest (project board-buses-2026-09, D-004).
-          const sdCard = components.find((c) => c.metadataId === 'microsd-card');
-          const builtInSd = getProBoard(board.boardKind)?.builtInSd;
-          if (builtInSd !== undefined) {
-            try {
-              // Uploads come from the card component when one is on the
-              // canvas, else from the BOARD's own slot (board.sdFiles - the
-              // XIAO Sense pattern, same panel, persisted on the board).
-              const uploaded = sdCard
-                ? decodeSdFiles(sdCard.properties.sdFiles)
-                : decodeSdFiles(board.sdFiles);
-              const image = buildProjectSdImage(useEditorStore.getState().files, uploaded);
-              esp32Bridge.sdImageB64 = bytesToB64(image);
-            } catch (e) {
-              console.warn('[microsd] SD image build failed:', e);
-              esp32Bridge.sdImageB64 = undefined;
-            }
-          } else {
-            esp32Bridge.sdImageB64 = undefined;
-          }
+          // microSD: until F4 this also shipped the image to the QEMU worker
+          // (`sd_card` in the start config) so a Python card of its own could
+          // serve it - a third hand-kept copy of the SD protocol. It does not
+          // any more: the slot is a device of the bus fabric like everything
+          // else and travels in the bus map, where ONE portable model answers
+          // beside the guest (project board-buses-2026-09, D-004).
+          esp32Bridge.sdImage = builtInSdImage(board);
           // The slot only reaches the bus through the shim, which owns the
           // card object the panel lists and the model the worker runs.
           (
             simulatorMap.get(boardId) as { syncBuiltinSdCard?: () => void } | undefined
           )?.syncBuiltinSdCard?.();
 
-          // Ensure firmware is loaded into the bridge (handles page-refresh case
-          // where _pendingFirmware is lost but compiledProgram is still in store).
-          if (!esp32Bridge.hasFirmware() && board.compiledProgram) {
-            esp32Bridge.loadFirmware(board.compiledProgram);
-          }
-
+          if (!restoreProgram(board, esp32Bridge)) return;
+          // Run All and the canvas can both ask for the same run.
+          if (!board.running) noteBluetooth(board);
           esp32Bridge.connect();
         }
       } else if (isStm32BoardKind(board.boardKind)) {
@@ -4703,18 +5134,28 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
             sensors.push(props);
           }
           stm32Bridge.setSensors(sensors);
+          stm32Bridge.sdImage = builtInSdImage(board);
 
-          if (!stm32Bridge.hasFirmware() && board.compiledProgram) {
-            stm32Bridge.loadFirmware(board.compiledProgram);
+          if (!restoreProgram(board, stm32Bridge)) return;
+          // While an overlay loads, the stock bridge waits for it, with the
+          // board shown as running: an engine in the tab takes a running board
+          // over when it lands, and the server behind this bridge may run no
+          // STM32 at all. Not a board that was stopped or replaced meanwhile.
+          const ask = () => {
+            const bridge = getStm32Bridge(boardId);
+            const runs = get().boards.some((b) => b.id === boardId && b.running);
+            if (bridge instanceof Stm32Bridge && runs) bridge.connect();
+          };
+          if (!(stm32Bridge instanceof Stm32Bridge && deferUntilInstantEngine(boardId, ask))) {
+            stm32Bridge.connect();
           }
-          stm32Bridge.connect();
         }
       } else {
         const rpSim = getBoardSimulator(boardId);
         if (!rpSim) {
           // A board the overlay registered without a simulator (createSimulator
           // returns none rather than an Uno's): nothing would run.
-          makeRunRefusedHandler(boardId, board.boardKind, (ch) => appendSerial(boardId, ch), () => {})(
+          makeRunRefusedHandler(boardId, board.boardKind, () => {})(
             `The board "${board.boardKind}" has no simulator in this build of Velxio, so it cannot run.`,
             'board_no_simulator',
           );
@@ -4737,10 +5178,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
             })
           | null;
         if (typeof pioSim?.getPioPeripheral === 'function') {
-          const editorState = useEditorStore.getState();
-          const rawFiles = editorState.fileGroups[board.activeFileGroupId];
-          const boardFiles = rawFiles && rawFiles.length > 0 ? rawFiles : editorState.files;
-          pioSim.getPioPeripheral()?.onSimulationStart?.(boardFiles);
+          pioSim.getPioPeripheral()?.onSimulationStart?.(sketchFiles(board));
         }
       }
 
@@ -4756,6 +5194,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     stopBoard: (boardId: string) => {
       const board = get().boards.find((b) => b.id === boardId);
       if (!board) return;
+
+      // A start that still waits for the engine in the tab is given up.
+      cancelDeferredStart(boardId);
 
       // Hard reset FIRST, before the engine is told to stop: clear cached pin
       // states AND notify listeners so multiplexed displays (7-segment, LED
@@ -4775,8 +5216,10 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       getBoardPinManager(boardId)?.hardResetPinStates();
 
       if (isPiBoardKind(board.boardKind)) {
-        if (board.engineMode === 'instant') getInstantEngine()?.stop(boardId);
-        else getBoardBridge(boardId)?.disconnect();
+        if (board.engineMode === 'instant') {
+          instantRuns.delete(boardId);
+          getInstantEngine()?.stop(boardId);
+        } else getBoardBridge(boardId)?.disconnect();
         // The shim holds no process, but it may hold a chip-select from an
         // unfinished transfer.
         getBoardSimulator(boardId)?.stop();
@@ -4807,12 +5250,34 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       const board = get().boards.find((b) => b.id === boardId);
       if (!board) return;
 
+      // A running board behind a bridge starts its program over and runs on,
+      // as one whose reset button is pressed, and `running` has to say so: Stop,
+      // the serial monitor's input and the parts go by it. The in-tab AVR and
+      // RP2040 stop with reset() and wait for Run.
+      let runsOn = false;
+
       if (isEsp32Kind(board.boardKind)) {
-        // Reset ESP32: disconnect then reconnect the QEMU bridge
+        // Reset ESP32: disconnect then reconnect the QEMU bridge. Its pads
+        // float from the reset on, whatever its program had on them, and as in
+        // Stop the circuit has to know that first.
+        getBoardPinManager(boardId)?.hardResetPinStates();
         const esp32Bridge = getEsp32Bridge(boardId);
         if (esp32Bridge?.connected) {
           esp32Bridge.disconnect();
-          setTimeout(() => esp32Bridge.connect(), 500);
+          setTimeout(() => {
+            // Run was pressed meanwhile, or the board is gone or has another bridge
+            if (esp32Bridge.connected || getEsp32Bridge(boardId) !== esp32Bridge) return;
+            useOscilloscopeStore.getState().boardStarted(boardId);
+            noteBluetooth(board);
+            esp32Bridge.connect();
+            set((s) => ({
+              boards: s.boards.map((b) => (b.id === boardId ? { ...b, running: true } : b)),
+              ...(s.activeBoardId === boardId ? { running: true } : {}),
+            }));
+          }, 500);
+        } else if ((esp32Bridge as unknown as { asksToStart?: boolean } | undefined)?.asksToStart) {
+          // One of an overlay's that asks a server first: it starts with the answer.
+          runsOn = board.running;
         }
       } else if (!isPiBoardKind(board.boardKind)) {
         const sim = getBoardSimulator(boardId);
@@ -4826,9 +5291,15 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           getBoardPinManager(boardId)?.hardResetPinStates();
           // An in-tab STM32 engine is reset through its bridge (its shim's
           // reset() has no CPU); the stock bridge has no such method.
-          (
-            getStm32Bridge(boardId) as unknown as { resetBoard?: () => void } | undefined
-          )?.resetBoard?.();
+          const engine = getStm32Bridge(boardId) as unknown as
+            | { connected?: boolean; resetBoard?: () => void }
+            | undefined;
+          if (engine?.resetBoard) {
+            engine.resetBoard();
+            // One that still waits for leave to start (its overlay asks a
+            // server) is not connected yet, and will be.
+            runsOn = board.running || engine.connected === true;
+          }
           // NOTE: do NOT reassign sim.onSerialData here. sim.reset()
           // recreates the USART but the new usart.onByteTransmit
           // already chains through `this.onSerialData`, which is the
@@ -4852,10 +5323,11 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         }
       }
 
+      flushSerial();
       set((s) => {
         const boards = s.boards.map((b) =>
           b.id === boardId
-            ? { ...b, running: false, serialOutput: '', serialBaudRate: 0, serialLink: undefined }
+            ? { ...b, running: runsOn, serialOutput: '', serialBaudRate: 0, serialLink: undefined }
             : b,
         );
         const isActive = s.activeBoardId === boardId;
@@ -4870,7 +5342,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           // A Reset un-chars any runtime-destroyed parts so a fixed circuit
           // comes back to life (mirrors the LED's burnt-latch clearing).
           ...(s.burntComponents.size > 0 ? { burntComponents: new Set<string>() } : {}),
-          ...(isActive ? { running: false, serialOutput: '', serialBaudRate: 0 } : {}),
+          ...(isActive ? { running: runsOn, serialOutput: '', serialBaudRate: 0 } : {}),
         };
       });
 
@@ -4928,11 +5400,13 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     remoteSocket: null,
 
     esp32CrashBoardId: null,
-    dismissEsp32Crash: () => set({ esp32CrashBoardId: null }),
+    esp32CrashReason: null,
+    dismissEsp32Crash: () => set({ esp32CrashBoardId: null, esp32CrashReason: null }),
 
     setBoardType: (type: BoardType) => {
       const { activeBoardId, running, stopSimulation } = get();
       if (running) stopSimulation();
+      flushSerial();
 
       const boardId = activeBoardId ?? INITIAL_BOARD_ID;
       const pm = getBoardPinManager(boardId) ?? legacyPinManager;
@@ -4950,6 +5424,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       simulatorMap.delete(boardId);
       getEsp32Bridge(boardId)?.disconnect();
       esp32BridgeMap.delete(boardId);
+      getStm32Bridge(boardId)?.disconnect();
+      stm32BridgeMap.delete(boardId);
 
       // The monitor is UART0. A bridge that names another UART (the C3/C5/C6
       // engines and the QEMU worker pass 1 for Serial1) is talking to a
@@ -4970,19 +5446,12 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           if (boardPm) boardPm.triggerPinChange(gpioPin, state, 'mcu');
         };
         bridge.onPinChangeWithTime = getOscilloscopeCallback(boardId);
-        bridge.onCrash = () => {
-          set({ esp32CrashBoardId: boardId });
-        };
-        bridge.onDisconnected = () => {
-          set((s) => {
-            const boards = s.boards.map((b) => (b.id === boardId ? { ...b, running: false } : b));
-            const isActive = s.activeBoardId === boardId;
-            return { boards, ...(isActive ? { running: false } : {}) };
-          });
-        };
+        wireRunReports(boardId, type as BoardKind, bridge);
+        bridge.onDisconnected = makeRunOverHandler(boardId, esp32BridgeMap, bridge);
         signalRouterMap.set(boardId, new SignalRouter());
         bridge.onLedcDuty = makeLedcDutyHandler(boardId);
         bridge.onPinPwm = makePinPwmHandler(boardId);
+        bridge.onPinDac = makePinDacHandler(boardId);
         bridge.onGpioRouting = makeGpioRoutingHandler(boardId);
         bridge.onGpioRoutingClear = makeGpioRoutingClearHandler(boardId);
         bridge.onPinPull = makePinPullHandler(boardId);
@@ -5008,6 +5477,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
         set((s) => ({
           boardType: type,
           simulator: shim as any,
+          esp32BridgeEpoch: s.esp32BridgeEpoch + 1,
           compiledHex: null,
           serialOutput: '',
           serialBaudRate: 0,
@@ -5027,21 +5497,26 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           ),
         }));
       } else {
-        const sim = createSimulator(
-          type as BoardKind,
-          pm,
-          serialCallback,
-          (baud, link) =>
-            set((s) => {
-              const boards = s.boards.map((b) =>
-                b.id === boardId
-                  ? { ...b, serialBaudRate: nominalBaud(baud), serialLink: link }
-                  : b,
-              );
-              return { boards, serialBaudRate: baud };
-            }),
-          getOscilloscopeCallback(boardId),
-        );
+        // An STM32 runs behind a bridge, which addBoard's own code builds.
+        const stm32 = isStm32BoardKind(type as BoardKind);
+        if (stm32) attachBoardRuntime(boardId, type as BoardKind, pm);
+        const sim = stm32
+          ? (getBoardSimulator(boardId) ?? null)
+          : createSimulator(
+              type as BoardKind,
+              pm,
+              serialCallback,
+              (baud, link) =>
+                set((s) => {
+                  const boards = s.boards.map((b) =>
+                    b.id === boardId
+                      ? { ...b, serialBaudRate: nominalBaud(baud), serialLink: link }
+                      : b,
+                  );
+                  return { boards, serialBaudRate: baud };
+                }),
+              getOscilloscopeCallback(boardId),
+            );
         if (sim) simulatorMap.set(boardId, sim);
         // The Interconnect's serial fan-out wraps the INSTANCE's
         // onSerialData; a fresh simulator (compile, reset, engine
@@ -5051,7 +5526,8 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
 
         set((s) => ({
           boardType: type,
-          simulator: sim,
+          simulator: sim as never,
+          esp32BridgeEpoch: s.esp32BridgeEpoch + 1,
           compiledHex: null,
           serialOutput: '',
           serialBaudRate: 0,
@@ -5090,10 +5566,16 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // anything the Uno sends). Skip out early in that case.
       const existingSim = getBoardSimulator(boardId);
       if (existingSim) return;
+      // A canvas with no board gets no simulator. An example or a saved
+      // project with none is loaded before the canvas mounts, and what was
+      // made here for the first Uno, which is not there, was handed to every
+      // part that reaches no board: a chip counted its timers on the clock of
+      // a simulator that nobody runs (velxio/velxio-prod#432).
+      const activeBoard = get().boards.find((b) => b.id === boardId);
+      if (!activeBoard) return;
       // A board whose kind is not registered yet gets its simulator from the
       // registry watch, never a stand-in of the legacy boardType (#209).
-      const activeBoard = get().boards.find((b) => b.id === boardId);
-      if (activeBoard && !isKnownBoardKind(activeBoard.boardKind)) return;
+      if (!isKnownBoardKind(activeBoard.boardKind)) return;
 
       getEsp32Bridge(boardId)?.disconnect();
       esp32BridgeMap.delete(boardId);
@@ -5117,19 +5599,12 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           if (boardPm) boardPm.triggerPinChange(gpioPin, state, 'mcu');
         };
         bridge.onPinChangeWithTime = getOscilloscopeCallback(boardId);
-        bridge.onCrash = () => {
-          set({ esp32CrashBoardId: boardId });
-        };
-        bridge.onDisconnected = () => {
-          set((s) => {
-            const boards = s.boards.map((b) => (b.id === boardId ? { ...b, running: false } : b));
-            const isActive = s.activeBoardId === boardId;
-            return { boards, ...(isActive ? { running: false } : {}) };
-          });
-        };
+        wireRunReports(boardId, boardType as BoardKind, bridge);
+        bridge.onDisconnected = makeRunOverHandler(boardId, esp32BridgeMap, bridge);
         signalRouterMap.set(boardId, new SignalRouter());
         bridge.onLedcDuty = makeLedcDutyHandler(boardId);
         bridge.onPinPwm = makePinPwmHandler(boardId);
+        bridge.onPinDac = makePinDacHandler(boardId);
         bridge.onGpioRouting = makeGpioRoutingHandler(boardId);
         bridge.onGpioRoutingClear = makeGpioRoutingClearHandler(boardId);
         bridge.onPinPull = makePinPullHandler(boardId);
@@ -5738,8 +6213,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
 
     finishWireCreation: (endpoint) => {
       const state = get();
-      if (!state.wireInProgress) return;
+      if (!state.wireInProgress) return null;
       const { startEndpoint, waypoints, color } = state.wireInProgress;
+      if (isSamePin(startEndpoint, endpoint)) return null;
 
       // Finish wire: auto-detect color from pin name
       const finalColor = color === DEFAULT_WIRE_COLOR ? autoWireColor(endpoint.pinName) : color;
@@ -5787,6 +6263,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       };
       routedFrom.set(newWire.id, endsKey(newWire));
       set((state) => ({ wires: [...state.wires, newWire], wireInProgress: null }));
+      return newWire;
     },
 
     cancelWireCreation: () => set({ wireInProgress: null }),
@@ -6436,6 +6913,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     clearSerialOutput: () => {
       const { activeBoardId } = get();
       const boardId = activeBoardId ?? INITIAL_BOARD_ID;
+      flushSerial();
       set((s) => ({
         serialOutput: '',
         boards: s.boards.map((b) => (b.id === boardId ? { ...b, serialOutput: '' } : b)),
@@ -6497,6 +6975,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
 
     clearBoardSerialOutput: (boardId: string) => {
       const isActive = get().activeBoardId === boardId;
+      flushSerial();
       set((s) => ({
         ...(isActive ? { serialOutput: '' } : {}),
         boards: s.boards.map((b) => (b.id === boardId ? { ...b, serialOutput: '' } : b)),
@@ -6605,20 +7084,24 @@ setInterconnectRuntime({
 icBindBoard(INITIAL_BOARD_ID, 'arduino-uno');
 icUpdateWires(useSimulatorStore.getState().wires);
 
-// React to wire mutations from any source (drag, import, setState, ...).
+// React to a change of the circuit from any source (drag, import, setState,
+// ...). A breadboard is one of its parts, and may come after the wires on it.
 let lastWiresRef: readonly Wire[] = useSimulatorStore.getState().wires;
 let lastBoardsRef: readonly BoardInstance[] = useSimulatorStore.getState().boards;
+let lastPartsRef: unknown = useSimulatorStore.getState().components;
 useSimulatorStore.subscribe((state) => {
   const wiresChanged = state.wires !== lastWiresRef;
   const boardsChanged = state.boards !== lastBoardsRef;
+  const partsChanged = state.components !== lastPartsRef;
   if (boardsChanged) {
     lastBoardsRef = state.boards;
     // Bind any boards that appeared in state but not yet in interconnect
     // (covers paths that bypass addBoard, e.g. import-from-zip, hot reload).
     for (const b of state.boards) icBindBoard(b.id, b.boardKind);
   }
-  if (wiresChanged || boardsChanged) {
+  if (wiresChanged || boardsChanged || partsChanged) {
     lastWiresRef = state.wires;
+    lastPartsRef = state.components;
     icUpdateWires(state.wires);
   }
 });
@@ -6627,7 +7110,12 @@ useSimulatorStore.subscribe((state) => {
 // The fabric reads the circuit from the store and recomputes which bus every
 // device sits on whenever the wiring, the parts or the boards change. Changes
 // are coalesced into one recompute per task: a drag emits dozens of updates.
-busRegistry.setResolver(createStoreNetResolver(() => useSimulatorStore.getState()));
+busRegistry.setResolver(
+  createStoreNetResolver(
+    () => useSimulatorStore.getState(),
+    (boardId) => ({ pins: getBoardPinManager(boardId) ?? null, sim: getBoardSimulator(boardId) ?? null }),
+  ),
+);
 {
   let lastWires = useSimulatorStore.getState().wires;
   let lastBoards = useSimulatorStore.getState().boards;

@@ -911,7 +911,7 @@ void loop() {
     id: 'stm32-bluepill-blink',
     title: 'STM32 Blue Pill Blink',
     description:
-      'Blink the onboard PC13 LED and print to Serial on an STM32F103 Blue Pill (QEMU / libqemu-arm)',
+      'Blink the onboard PC13 LED and print to Serial on an STM32F103 Blue Pill (Cortex-M3).',
     category: 'basics',
     difficulty: 'beginner',
     boardFilter: 'stm32-bluepill',
@@ -921,7 +921,7 @@ void loop() {
         x: 100,
         y: 100,
         code: `// STM32 Blue Pill (STM32F103C8) blink + serial
-// Onboard LED is on PC13 (active LOW). Runs under QEMU via libqemu-arm.
+// Onboard LED is on PC13 (active LOW).
 
 void setup() {
   pinMode(PC13, OUTPUT);
@@ -940,7 +940,7 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'blue pill', 'f103', 'qemu', 'blink', 'cortex-m3'],
+    tags: ['stm32', 'blue pill', 'f103', 'blink', 'cortex-m3'],
   },
   {
     id: 'stm32-bluepill-serial-counter',
@@ -978,13 +978,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'blue pill', 'serial', 'usart', 'qemu'],
+    tags: ['stm32', 'blue pill', 'serial', 'usart'],
   },
   {
     id: 'stm32-f4-discovery-blink',
     title: 'STM32F4 Discovery LED Blink',
     description:
-      'Blink the onboard PD12 green LED and print to Serial on an STM32F4 Discovery (STM32F407VG, Cortex-M4) under QEMU.',
+      'Blink the onboard PD12 green LED and print to Serial on an STM32F4 Discovery (STM32F407VG, Cortex-M4).',
     category: 'basics',
     difficulty: 'beginner',
     boardFilter: 'stm32-f4-discovery',
@@ -994,7 +994,7 @@ void loop() {
         x: 100,
         y: 100,
         code: `// STM32F4 Discovery (STM32F407VG) — onboard LEDs PD12..PD15 (active HIGH).
-// PD12 green, PD13 orange, PD14 red, PD15 blue. Runs under QEMU (libqemu-arm).
+// PD12 green, PD13 orange, PD14 red, PD15 blue.
 
 void setup() {
   pinMode(PD12, OUTPUT);
@@ -1013,13 +1013,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'discovery', 'f407', 'cortex-m4', 'qemu', 'blink'],
+    tags: ['stm32', 'discovery', 'f407', 'cortex-m4', 'blink'],
   },
   {
     id: 'stm32-olimex-h405-blink',
     title: 'Olimex STM32-H405 Blink',
     description:
-      'Blink the onboard PC12 status LED and print to Serial on an Olimex STM32-H405 (STM32F405RG, Cortex-M4) under QEMU.',
+      'Blink the onboard PC12 status LED and print to Serial on an Olimex STM32-H405 (STM32F405RG, Cortex-M4).',
     category: 'basics',
     difficulty: 'beginner',
     boardFilter: 'stm32-olimex-h405',
@@ -1028,7 +1028,7 @@ void loop() {
         boardKind: 'stm32-olimex-h405',
         x: 100,
         y: 100,
-        code: `// Olimex STM32-H405 (STM32F405RG) — onboard status LED on PC12 (active HIGH).
+        code: `// Olimex STM32-H405 (STM32F405RG) — onboard status LED on PC12 (active LOW).
 
 void setup() {
   pinMode(PC12, OUTPUT);
@@ -1047,13 +1047,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'olimex', 'h405', 'f405', 'cortex-m4', 'qemu'],
+    tags: ['stm32', 'olimex', 'h405', 'f405', 'cortex-m4'],
   },
   {
     id: 'stm32-netduino-plus2-blink',
     title: 'Netduino Plus 2 Blink',
     description:
-      'Blink the onboard PA10 LED and print to Serial on a Netduino Plus 2 (STM32F405, Cortex-M4) under QEMU.',
+      'Blink the onboard PA10 LED and print to Serial on a Netduino Plus 2 (STM32F405, Cortex-M4).',
     category: 'basics',
     difficulty: 'beginner',
     boardFilter: 'stm32-netduino-plus2',
@@ -1081,13 +1081,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'netduino', 'f405', 'cortex-m4', 'qemu', 'blink'],
+    tags: ['stm32', 'netduino', 'f405', 'cortex-m4', 'blink'],
   },
   {
     id: 'stm32-netduino2-serial',
     title: 'Netduino 2 Serial Counter',
     description:
-      'Netduino 2 (STM32F205, Cortex-M3) prints an incrementing counter over Serial. GPIO/LED support arrives once the F205 SoC is wired; serial works today under QEMU.',
+      'Netduino 2 (STM32F205, Cortex-M3) prints an incrementing counter over Serial and toggles its onboard PA10 LED with every line.',
     category: 'communication',
     difficulty: 'beginner',
     boardFilter: 'stm32-netduino2',
@@ -1097,7 +1097,7 @@ void loop() {
         x: 100,
         y: 100,
         code: `// Netduino 2 (STM32F205) — serial counter at 115200 baud.
-// Onboard LED is on PA10; GPIO becomes visual once the F205 SoC is wired.
+// Onboard LED is on PA10 (active HIGH).
 unsigned long n = 0;
 
 void setup() {
@@ -1120,13 +1120,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'netduino', 'f205', 'serial', 'qemu'],
+    tags: ['stm32', 'netduino', 'f205', 'serial'],
   },
   {
     id: 'stm32-blackpill-f401-blink',
     title: 'STM32 Black Pill (F401) Blink',
     description:
-      'Blink the onboard PC13 LED and print to Serial on an STM32F401CE Black Pill (Cortex-M4) under QEMU.',
+      'Blink the onboard PC13 LED and print to Serial on an STM32F401CE Black Pill (Cortex-M4).',
     category: 'basics',
     difficulty: 'beginner',
     boardFilter: 'stm32-blackpill-f401',
@@ -1154,13 +1154,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'black pill', 'f401', 'cortex-m4', 'qemu', 'blink'],
+    tags: ['stm32', 'black pill', 'f401', 'cortex-m4', 'blink'],
   },
   {
     id: 'stm32-bluepill-f103cb-blink',
     title: 'STM32 Blue Pill (F103CB) Blink',
     description:
-      'Blink the onboard PC13 LED and print to Serial on an STM32F103CB Blue Pill (Cortex-M3, 128KB flash) under QEMU.',
+      'Blink the onboard PC13 LED and print to Serial on an STM32F103CB Blue Pill (Cortex-M3, 128KB flash).',
     category: 'basics',
     difficulty: 'beginner',
     boardFilter: 'stm32-bluepill-f103cb',
@@ -1188,13 +1188,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'blue pill', 'f103cb', 'cortex-m3', 'qemu', 'blink'],
+    tags: ['stm32', 'blue pill', 'f103cb', 'cortex-m3', 'blink'],
   },
   {
     id: 'stm32-uno-gpio-mirror',
     title: '[STM32 + Arduino] GPIO Mirror',
     description:
-      'Cross-board demo: the STM32 Blue Pill toggles PA1 every 500 ms (wired to Arduino Uno pin 2). The Uno reads pin 2 and mirrors it to its built-in LED (pin 13). Shows heterogeneous multi-board simulation — QEMU STM32 driving an avr8js Arduino.',
+      'Cross-board demo: the STM32 Blue Pill toggles PA1 every 500 ms (wired to Arduino Uno pin 2). The Uno reads pin 2 and mirrors it to its built-in LED (pin 13). Two boards of different families in one circuit: an ARM chip driving an AVR one.',
     category: 'communication',
     difficulty: 'intermediate',
     boardFilter: 'stm32-bluepill',
@@ -1260,7 +1260,7 @@ void loop() {
         color: '#000000',
       },
     ],
-    tags: ['stm32', 'arduino', 'multi-board', 'gpio', 'interconnect', 'qemu'],
+    tags: ['stm32', 'arduino', 'multi-board', 'gpio', 'interconnect'],
   },
   {
     id: 'stm32-uno-serial-link',
@@ -1331,13 +1331,13 @@ void loop() {
         color: '#000000',
       },
     ],
-    tags: ['stm32', 'arduino', 'multi-board', 'serial', 'uart', 'interconnect', 'qemu'],
+    tags: ['stm32', 'arduino', 'multi-board', 'serial', 'uart', 'interconnect'],
   },
   {
     id: 'stm32-esp32-gpio-sync',
     title: '[STM32 + ESP32] GPIO Sync',
     description:
-      'Cross-board demo: the STM32 Blue Pill toggles PA1 (wired to ESP32 GPIO4). The ESP32 reads GPIO4 and prints its state + mirrors it onto GPIO2. Two QEMU backends (libqemu-arm + libqemu-xtensa) talking over a wire.',
+      'Cross-board demo: the STM32 Blue Pill toggles PA1 (wired to ESP32 GPIO4). The ESP32 reads GPIO4 and prints its state + mirrors it onto GPIO2. Two chips of different families talking over a wire.',
     category: 'communication',
     difficulty: 'advanced',
     boardFilter: 'stm32-bluepill',
@@ -1400,13 +1400,13 @@ void loop() {
         color: '#000000',
       },
     ],
-    tags: ['stm32', 'esp32', 'multi-board', 'gpio', 'interconnect', 'qemu'],
+    tags: ['stm32', 'esp32', 'multi-board', 'gpio', 'interconnect'],
   },
   {
     id: 'stm32-blackpill-blink',
     title: 'STM32 Black Pill Blink',
     description:
-      'Blink the onboard PC13 LED and print to Serial on an STM32F411 Black Pill (Cortex-M4, QEMU / libqemu-arm).',
+      'Blink the onboard PC13 LED and print to Serial on an STM32F411 Black Pill (Cortex-M4).',
     category: 'basics',
     difficulty: 'beginner',
     boardFilter: 'stm32-blackpill',
@@ -1434,13 +1434,13 @@ void loop() {
     code: '',
     components: [],
     wires: [],
-    tags: ['stm32', 'black pill', 'f411', 'cortex-m4', 'qemu', 'blink'],
+    tags: ['stm32', 'black pill', 'f411', 'cortex-m4', 'blink'],
   },
   {
     id: 'stm32-bluepill-blackpill-gpio',
     title: '[STM32 + STM32] Blue Pill → Black Pill',
     description:
-      'Two different STM32 boards talking: the Blue Pill (F103) toggles PA1, wired to the Black Pill (F411) PA0. The Black Pill reads PA0 and mirrors it to its onboard PC13 LED. Both run on separate libqemu-arm QEMU instances.',
+      'Two different STM32 boards talking: the Blue Pill (F103) toggles PA1, wired to the Black Pill (F411) PA0. The Black Pill reads PA0 and mirrors it to its onboard PC13 LED.',
     category: 'communication',
     difficulty: 'intermediate',
     boardFilter: 'stm32-bluepill',
@@ -1503,13 +1503,13 @@ void loop() {
         color: '#000000',
       },
     ],
-    tags: ['stm32', 'blue pill', 'black pill', 'multi-board', 'gpio', 'interconnect', 'qemu'],
+    tags: ['stm32', 'blue pill', 'black pill', 'multi-board', 'gpio', 'interconnect'],
   },
   {
     id: 'stm32-bluepill-bmp280',
     title: 'STM32: BMP280 Weather Sensor (I2C)',
     description:
-      'Read temperature and pressure from a BMP280 over I2C1 on an STM32 Blue Pill (SCL=PB6, SDA=PB7). The sensor runs as a QEMU I2C slave; values stream to the Serial Monitor. Demonstrates the STM32 hardware I2C master peripheral end to end.',
+      'Read temperature and pressure from a BMP280 over I2C1 on an STM32 Blue Pill (SCL=PB6, SDA=PB7). The values stream to the Serial Monitor. Demonstrates the STM32 hardware I2C master peripheral end to end.',
     libraries: ['Adafruit BMP280 Library', 'Adafruit Unified Sensor'],
     category: 'sensors',
     difficulty: 'intermediate',
@@ -1591,13 +1591,13 @@ void loop() {
         color: '#ff8800',
       },
     ],
-    tags: ['stm32', 'blue pill', 'i2c', 'bmp280', 'sensor', 'qemu'],
+    tags: ['stm32', 'blue pill', 'i2c', 'bmp280', 'sensor'],
   },
   {
     id: 'stm32-bluepill-oled',
     title: 'STM32: SSD1306 OLED Display (I2C)',
     description:
-      'Drive a 128x64 SSD1306 OLED over I2C1 from an STM32 Blue Pill (SCL=PB6, SDA=PB7). The framebuffer writes are captured by the QEMU I2C slave and rendered on the canvas. Shows "Hello Velxio!" with a live frame counter.',
+      'Drive a 128x64 SSD1306 OLED over I2C1 from an STM32 Blue Pill (SCL=PB6, SDA=PB7). Shows "Hello Velxio!" with a live frame counter.',
     libraries: ['Adafruit SSD1306', 'Adafruit GFX Library'],
     category: 'displays',
     difficulty: 'intermediate',
@@ -1686,13 +1686,13 @@ void loop() {
         color: '#ff8800',
       },
     ],
-    tags: ['stm32', 'blue pill', 'i2c', 'ssd1306', 'oled', 'display', 'qemu'],
+    tags: ['stm32', 'blue pill', 'i2c', 'ssd1306', 'oled', 'display'],
   },
   {
     id: 'stm32-bluepill-mpu6050',
     title: 'STM32: MPU6050 IMU (I2C)',
     description:
-      'Read the WHO_AM_I id and accelerometer axes from an MPU6050 6-axis IMU over I2C1 on the STM32 Blue Pill (SCL=PB6, SDA=PB7). The sensor runs as a QEMU I2C slave; raw Wire reads stream to the Serial Monitor.',
+      'Read the WHO_AM_I id and accelerometer axes from an MPU6050 6-axis IMU over I2C1 on the STM32 Blue Pill (SCL=PB6, SDA=PB7). Raw Wire reads stream to the Serial Monitor.',
     category: 'sensors',
     difficulty: 'intermediate',
     boardFilter: 'stm32-bluepill',
@@ -1772,7 +1772,7 @@ void loop() {
         color: '#ff8800',
       },
     ],
-    tags: ['stm32', 'blue pill', 'i2c', 'mpu6050', 'imu', 'sensor', 'qemu'],
+    tags: ['stm32', 'blue pill', 'i2c', 'mpu6050', 'imu', 'sensor'],
   },
   {
     id: 'stm32-bluepill-rtc',
@@ -1788,7 +1788,7 @@ void loop() {
         x: 100,
         y: 90,
         code: `// STM32 Blue Pill (F103) — DS1307 RTC over I2C1
-// Wiring: SDA -> PB7  |  SCL -> PB6  |  VCC -> 3V3  |  GND -> GND
+// Wiring: SDA -> PB7  |  SCL -> PB6  |  5V -> 5V  |  GND -> GND
 #include <Wire.h>
 
 const uint8_t DS_ADDR = 0x68;  // 'RTC' is a reserved STM32 HAL macro
@@ -1828,8 +1828,8 @@ void loop() {
     wires: [
       {
         id: 'rtc-vcc',
-        start: { componentId: 'stm32-bluepill', pinName: '3V3' },
-        end: { componentId: 'rtc1', pinName: 'VCC' },
+        start: { componentId: 'stm32-bluepill', pinName: '5V' },
+        end: { componentId: 'rtc1', pinName: '5V' },
         color: '#ff4444',
       },
       {
@@ -1851,7 +1851,7 @@ void loop() {
         color: '#ff8800',
       },
     ],
-    tags: ['stm32', 'blue pill', 'i2c', 'ds1307', 'rtc', 'clock', 'qemu'],
+    tags: ['stm32', 'blue pill', 'i2c', 'ds1307', 'rtc', 'clock'],
   },
   {
     id: 'stm32-blackpill-oled',
@@ -1934,7 +1934,7 @@ void loop() {
         color: '#ff8800',
       },
     ],
-    tags: ['stm32', 'black pill', 'f411', 'i2c', 'ssd1306', 'oled', 'qemu'],
+    tags: ['stm32', 'black pill', 'f411', 'i2c', 'ssd1306', 'oled'],
   },
   {
     id: 'stm32-bluepill-weather-station',
@@ -2061,7 +2061,7 @@ void loop() {
         color: '#ff8800',
       },
     ],
-    tags: ['stm32', 'blue pill', 'i2c', 'bmp280', 'ssd1306', 'weather', 'dashboard', 'qemu'],
+    tags: ['stm32', 'blue pill', 'i2c', 'bmp280', 'ssd1306', 'weather', 'dashboard'],
   },
   {
     id: 'stm32-bluepill-7segment',
@@ -2374,7 +2374,7 @@ void loop() {
     title: 'STM32: Stepper Motor',
     description:
       'Rotate a stepper motor with the four-pin full-step sequence driven by GPIO pins (PA0-PA3) on the STM32 Blue Pill. Pure digital output: the firmware energizes coils A+, B+, A-, B- in order to step the rotor.',
-    category: 'motors',
+    category: 'robotics',
     difficulty: 'intermediate',
     boardFilter: 'stm32-bluepill',
     boards: [
@@ -2451,7 +2451,7 @@ void loop() {
     title: 'Arduino Uno: Stepper + A4988',
     description:
       'Spin a bipolar stepper motor from an Arduino Uno through an A4988 driver. The MCU only pulses STEP and sets DIR; the A4988 drives the coils. The rotor turns continuously.',
-    category: 'motors',
+    category: 'robotics',
     difficulty: 'intermediate',
     boardFilter: 'arduino-uno',
     boards: [
@@ -2481,6 +2481,8 @@ void loop() {
     ],
     code: '',
     components: [
+      // The motor's own supply: the board feeds the driver's logic (VDD) alone.
+      { type: 'wokwi-power-supply', id: 'psu1', x: 230, y: -20, properties: { mode: 'dc', voltage: 12, currentLimit: 2 } },
       { type: 'velxio-a4988', id: 'drv1', x: 330, y: 70, properties: {} },
       { type: 'wokwi-stepper-motor', id: 'stp1', x: 560, y: 120, properties: {} },
     ],
@@ -2521,6 +2523,36 @@ void loop() {
         end: { componentId: 'stp1', pinName: 'A-' },
         color: '#aa77ff',
       },
+      {
+        id: 'u-vdd',
+        start: { componentId: 'arduino-uno', pinName: '5V' },
+        end: { componentId: 'drv1', pinName: 'VDD' },
+        color: '#ff4444',
+      },
+      {
+        id: 'u-gnd',
+        start: { componentId: 'arduino-uno', pinName: 'GND.1' },
+        end: { componentId: 'drv1', pinName: 'GND.2' },
+        color: '#000000',
+      },
+      {
+        id: 'u-vmot',
+        start: { componentId: 'psu1', pinName: 'SIG' },
+        end: { componentId: 'drv1', pinName: 'VMOT' },
+        color: '#ff4444',
+      },
+      {
+        id: 'u-mgnd',
+        start: { componentId: 'psu1', pinName: 'GND' },
+        end: { componentId: 'drv1', pinName: 'GND' },
+        color: '#000000',
+      },
+      {
+        id: 'u-rst',
+        start: { componentId: 'drv1', pinName: 'RESET' },
+        end: { componentId: 'drv1', pinName: 'SLEEP' },
+        color: '#888888',
+      },
     ],
     tags: ['arduino', 'uno', 'stepper', 'motor', 'a4988', 'driver'],
   },
@@ -2529,7 +2561,7 @@ void loop() {
     title: 'ESP32: Stepper + A4988',
     description:
       'Spin a bipolar stepper motor from an ESP32 through an A4988 driver (STEP = GPIO26, DIR = GPIO27).',
-    category: 'motors',
+    category: 'robotics',
     difficulty: 'intermediate',
     boardFilter: 'esp32',
     boards: [
@@ -2559,6 +2591,8 @@ void loop() {
     ],
     code: '',
     components: [
+      // The motor's own supply: the board feeds the driver's logic (VDD) alone.
+      { type: 'wokwi-power-supply', id: 'psu1', x: 230, y: -20, properties: { mode: 'dc', voltage: 12, currentLimit: 2 } },
       { type: 'velxio-a4988', id: 'drv1', x: 330, y: 70, properties: {} },
       { type: 'wokwi-stepper-motor', id: 'stp1', x: 560, y: 120, properties: {} },
     ],
@@ -2599,6 +2633,36 @@ void loop() {
         end: { componentId: 'stp1', pinName: 'A-' },
         color: '#aa77ff',
       },
+      {
+        id: 'e-vdd',
+        start: { componentId: 'esp32', pinName: '3V3' },
+        end: { componentId: 'drv1', pinName: 'VDD' },
+        color: '#ff4444',
+      },
+      {
+        id: 'e-gnd',
+        start: { componentId: 'esp32', pinName: 'GND' },
+        end: { componentId: 'drv1', pinName: 'GND.2' },
+        color: '#000000',
+      },
+      {
+        id: 'e-vmot',
+        start: { componentId: 'psu1', pinName: 'SIG' },
+        end: { componentId: 'drv1', pinName: 'VMOT' },
+        color: '#ff4444',
+      },
+      {
+        id: 'e-mgnd',
+        start: { componentId: 'psu1', pinName: 'GND' },
+        end: { componentId: 'drv1', pinName: 'GND' },
+        color: '#000000',
+      },
+      {
+        id: 'e-rst',
+        start: { componentId: 'drv1', pinName: 'RESET' },
+        end: { componentId: 'drv1', pinName: 'SLEEP' },
+        color: '#888888',
+      },
     ],
     tags: ['esp32', 'stepper', 'motor', 'a4988', 'driver'],
   },
@@ -2607,7 +2671,7 @@ void loop() {
     title: 'Raspberry Pi Pico: Stepper + A4988',
     description:
       'Spin a bipolar stepper motor from a Raspberry Pi Pico through an A4988 driver (STEP = GP3, DIR = GP4).',
-    category: 'motors',
+    category: 'robotics',
     difficulty: 'intermediate',
     boardFilter: 'raspberry-pi-pico',
     boards: [
@@ -2637,6 +2701,8 @@ void loop() {
     ],
     code: '',
     components: [
+      // The motor's own supply: the board feeds the driver's logic (VDD) alone.
+      { type: 'wokwi-power-supply', id: 'psu1', x: 230, y: -20, properties: { mode: 'dc', voltage: 12, currentLimit: 2 } },
       { type: 'velxio-a4988', id: 'drv1', x: 330, y: 70, properties: {} },
       { type: 'wokwi-stepper-motor', id: 'stp1', x: 560, y: 120, properties: {} },
     ],
@@ -2676,6 +2742,36 @@ void loop() {
         start: { componentId: 'drv1', pinName: '2B' },
         end: { componentId: 'stp1', pinName: 'A-' },
         color: '#aa77ff',
+      },
+      {
+        id: 'p-vdd',
+        start: { componentId: 'raspberry-pi-pico', pinName: '3V3' },
+        end: { componentId: 'drv1', pinName: 'VDD' },
+        color: '#ff4444',
+      },
+      {
+        id: 'p-gnd',
+        start: { componentId: 'raspberry-pi-pico', pinName: 'GND.1' },
+        end: { componentId: 'drv1', pinName: 'GND.2' },
+        color: '#000000',
+      },
+      {
+        id: 'p-vmot',
+        start: { componentId: 'psu1', pinName: 'SIG' },
+        end: { componentId: 'drv1', pinName: 'VMOT' },
+        color: '#ff4444',
+      },
+      {
+        id: 'p-mgnd',
+        start: { componentId: 'psu1', pinName: 'GND' },
+        end: { componentId: 'drv1', pinName: 'GND' },
+        color: '#000000',
+      },
+      {
+        id: 'p-rst',
+        start: { componentId: 'drv1', pinName: 'RESET' },
+        end: { componentId: 'drv1', pinName: 'SLEEP' },
+        color: '#888888',
       },
     ],
     tags: ['raspberry pi pico', 'rp2040', 'stepper', 'motor', 'a4988', 'driver'],
@@ -4963,7 +5059,7 @@ void loop() {
     wires: [
       {
         id: 'w1',
-        start: { componentId: 'arduino-uno', pinName: 'GP2' },
+        start: { componentId: 'arduino-uno', pinName: 'GP25' },
         end: { componentId: 'led-status', pinName: 'A' },
         color: '#00cc00',
       },
@@ -5040,50 +5136,10 @@ void loop() {
     components: [
       i2cRtc('ds3231', 'rtc1', 560, 100),
       i2cEeprom24c01('eeprom1', 560, 240),
-      { type: 'wokwi-resistor', id: 'r-led-scan-a', x: 280, y: 100, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-led-found-a', x: 280, y: 180, properties: { value: '220' } },
-      { type: 'wokwi-led', id: 'led-scan', x: 400, y: 100, properties: { color: 'blue' } },
-      { type: 'wokwi-led', id: 'led-found', x: 400, y: 180, properties: { color: 'green' } },
     ],
     wires: [
       ...i2cRtcWires('ds3231', 'rtc1', PICO_I2C),
       ...i2cEepromWires('eeprom1', PICO_I2C),
-      {
-        id: 'w1',
-        start: { componentId: 'arduino-uno', pinName: 'GP12' },
-        end: { componentId: 'r-led-scan-a', pinName: '1' },
-        color: '#4488ff',
-      },
-      {
-        id: 'w-r-led-scan-a',
-        start: { componentId: 'r-led-scan-a', pinName: '2' },
-        end: { componentId: 'led-scan', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w2',
-        start: { componentId: 'arduino-uno', pinName: 'GP10' },
-        end: { componentId: 'r-led-found-a', pinName: '1' },
-        color: '#00cc00',
-      },
-      {
-        id: 'w-r-led-found-a',
-        start: { componentId: 'r-led-found-a', pinName: '2' },
-        end: { componentId: 'led-found', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w3',
-        start: { componentId: 'led-scan', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
-      {
-        id: 'w4',
-        start: { componentId: 'led-found', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
     ],
   },
 
@@ -5164,49 +5220,9 @@ void loop() {
 `,
     components: [
       i2cRtc('ds3231', 'rtc1', 560, 140),
-      { type: 'wokwi-resistor', id: 'r-led-i2c-a', x: 280, y: 80, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-led-rtc-a', x: 280, y: 180, properties: { value: '220' } },
-      { type: 'wokwi-led', id: 'led-i2c', x: 400, y: 100, properties: { color: 'blue' } },
-      { type: 'wokwi-led', id: 'led-rtc', x: 400, y: 180, properties: { color: 'yellow' } },
     ],
     wires: [
       ...i2cRtcWires('ds3231', 'rtc1', PICO_I2C),
-      {
-        id: 'w-sda',
-        start: { componentId: 'arduino-uno', pinName: 'GP12' },
-        end: { componentId: 'r-led-i2c-a', pinName: '1' },
-        color: '#4488ff',
-      },
-      {
-        id: 'w-r-led-i2c-a',
-        start: { componentId: 'r-led-i2c-a', pinName: '2' },
-        end: { componentId: 'led-i2c', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-scl',
-        start: { componentId: 'arduino-uno', pinName: 'GP10' },
-        end: { componentId: 'r-led-rtc-a', pinName: '1' },
-        color: '#ffaa00',
-      },
-      {
-        id: 'w-r-led-rtc-a',
-        start: { componentId: 'r-led-rtc-a', pinName: '2' },
-        end: { componentId: 'led-rtc', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-sda-gnd',
-        start: { componentId: 'led-i2c', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
-      {
-        id: 'w-scl-gnd',
-        start: { componentId: 'led-rtc', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
     ],
   },
 
@@ -5292,49 +5308,9 @@ void loop() {
 `,
     components: [
       i2cEeprom24c01('eeprom1', 560, 140),
-      { type: 'wokwi-resistor', id: 'r-led-write-a', x: 280, y: 100, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-led-read-a', x: 280, y: 180, properties: { value: '220' } },
-      { type: 'wokwi-led', id: 'led-write', x: 400, y: 100, properties: { color: 'red' } },
-      { type: 'wokwi-led', id: 'led-read', x: 400, y: 180, properties: { color: 'green' } },
     ],
     wires: [
       ...i2cEepromWires('eeprom1', PICO_I2C),
-      {
-        id: 'w-sda',
-        start: { componentId: 'arduino-uno', pinName: 'GP12' },
-        end: { componentId: 'r-led-write-a', pinName: '1' },
-        color: '#ff4444',
-      },
-      {
-        id: 'w-r-led-write-a',
-        start: { componentId: 'r-led-write-a', pinName: '2' },
-        end: { componentId: 'led-write', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-scl',
-        start: { componentId: 'arduino-uno', pinName: 'GP10' },
-        end: { componentId: 'r-led-read-a', pinName: '1' },
-        color: '#00cc00',
-      },
-      {
-        id: 'w-r-led-read-a',
-        start: { componentId: 'r-led-read-a', pinName: '2' },
-        end: { componentId: 'led-read', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-write-gnd',
-        start: { componentId: 'led-write', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
-      {
-        id: 'w-read-gnd',
-        start: { componentId: 'led-read', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
     ],
   },
 
@@ -5387,68 +5363,13 @@ void loop() {
   delay(10000);
 }
 `,
-    components: [
-      { type: 'wokwi-resistor', id: 'r-led-mosi-a', x: 280, y: 100, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-led-miso-a', x: 280, y: 180, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-led-sck-a', x: 280, y: 260, properties: { value: '220' } },
-      { type: 'wokwi-led', id: 'led-mosi', x: 400, y: 100, properties: { color: 'red' } },
-      { type: 'wokwi-led', id: 'led-miso', x: 400, y: 180, properties: { color: 'green' } },
-      { type: 'wokwi-led', id: 'led-sck', x: 400, y: 260, properties: { color: 'yellow' } },
-    ],
+    components: [],
     wires: [
       {
-        id: 'w-mosi',
-        start: { componentId: 'arduino-uno', pinName: 'GP7' },
-        end: { componentId: 'r-led-mosi-a', pinName: '1' },
-        color: '#ff4444',
-      },
-      {
-        id: 'w-r-led-mosi-a',
-        start: { componentId: 'r-led-mosi-a', pinName: '2' },
-        end: { componentId: 'led-mosi', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-miso',
-        start: { componentId: 'arduino-uno', pinName: 'GP4' },
-        end: { componentId: 'r-led-miso-a', pinName: '1' },
-        color: '#00cc00',
-      },
-      {
-        id: 'w-r-led-miso-a',
-        start: { componentId: 'r-led-miso-a', pinName: '2' },
-        end: { componentId: 'led-miso', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-sck',
-        start: { componentId: 'arduino-uno', pinName: 'GP6' },
-        end: { componentId: 'r-led-sck-a', pinName: '1' },
-        color: '#ffaa00',
-      },
-      {
-        id: 'w-r-led-sck-a',
-        start: { componentId: 'r-led-sck-a', pinName: '2' },
-        end: { componentId: 'led-sck', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-mosi-gnd',
-        start: { componentId: 'led-mosi', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
-      {
-        id: 'w-miso-gnd',
-        start: { componentId: 'led-miso', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
-      {
-        id: 'w-sck-gnd',
-        start: { componentId: 'led-sck', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
+        id: 'w-loopback',
+        start: { componentId: 'arduino-uno', pinName: 'GP19' },
+        end: { componentId: 'arduino-uno', pinName: 'GP16' },
+        color: '#ff8800',
       },
     ],
   },
@@ -5499,10 +5420,8 @@ void loop() {
 }
 `,
     components: [
-      { type: 'wokwi-resistor', id: 'r-led-temp-a', x: 280, y: 320, properties: { value: '220' } },
       { type: 'wokwi-potentiometer', id: 'pot-a0', x: 400, y: 80, properties: {} },
       { type: 'wokwi-potentiometer', id: 'pot-a1', x: 400, y: 200, properties: {} },
-      { type: 'wokwi-led', id: 'led-temp', x: 400, y: 320, properties: { color: 'red' } },
     ],
     wires: [
       {
@@ -5516,18 +5435,6 @@ void loop() {
         start: { componentId: 'arduino-uno', pinName: 'A1' },
         end: { componentId: 'pot-a1', pinName: 'SIG' },
         color: '#44cc44',
-      },
-      {
-        id: 'w-temp',
-        start: { componentId: 'arduino-uno', pinName: 'GP2' },
-        end: { componentId: 'r-led-temp-a', pinName: '1' },
-        color: '#ff4444',
-      },
-      {
-        id: 'w-r-led-temp-a',
-        start: { componentId: 'r-led-temp-a', pinName: '2' },
-        end: { componentId: 'led-temp', pinName: 'A' },
-        color: '#e74c3c',
       },
       {
         id: 'w-pot-a0-vcc',
@@ -5551,12 +5458,6 @@ void loop() {
         id: 'w-pot-a1-gnd',
         start: { componentId: 'arduino-uno', pinName: 'GND.1' },
         end: { componentId: 'pot-a1', pinName: 'GND' },
-        color: '#000000',
-      },
-      {
-        id: 'w-temp-gnd',
-        start: { componentId: 'led-temp', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
         color: '#000000',
       },
     ],
@@ -5686,11 +5587,7 @@ void loop() {
     components: [
       i2cRtc('ds3231', 'rtc1', 560, 60),
       i2cEeprom24c01('eeprom1', 560, 200),
-      { type: 'wokwi-resistor', id: 'r-led-i2c-a', x: 280, y: 80, properties: { value: '220' } },
-      { type: 'wokwi-resistor', id: 'r-led-spi-a', x: 280, y: 160, properties: { value: '220' } },
       { type: 'wokwi-resistor', id: 'r-led-gpio-a', x: 280, y: 360, properties: { value: '220' } },
-      { type: 'wokwi-led', id: 'led-i2c', x: 400, y: 80, properties: { color: 'blue' } },
-      { type: 'wokwi-led', id: 'led-spi', x: 400, y: 160, properties: { color: 'yellow' } },
       { type: 'wokwi-potentiometer', id: 'pot-adc', x: 400, y: 240, properties: {} },
       { type: 'wokwi-led', id: 'led-gpio', x: 400, y: 360, properties: { color: 'green' } },
     ],
@@ -5698,28 +5595,10 @@ void loop() {
       ...i2cRtcWires('ds3231', 'rtc1', PICO_I2C),
       ...i2cEepromWires('eeprom1', PICO_I2C),
       {
-        id: 'w-i2c',
-        start: { componentId: 'arduino-uno', pinName: 'GP12' },
-        end: { componentId: 'r-led-i2c-a', pinName: '1' },
-        color: '#4488ff',
-      },
-      {
-        id: 'w-r-led-i2c-a',
-        start: { componentId: 'r-led-i2c-a', pinName: '2' },
-        end: { componentId: 'led-i2c', pinName: 'A' },
-        color: '#e74c3c',
-      },
-      {
-        id: 'w-spi',
-        start: { componentId: 'arduino-uno', pinName: 'GP7' },
-        end: { componentId: 'r-led-spi-a', pinName: '1' },
-        color: '#ffaa00',
-      },
-      {
-        id: 'w-r-led-spi-a',
-        start: { componentId: 'r-led-spi-a', pinName: '2' },
-        end: { componentId: 'led-spi', pinName: 'A' },
-        color: '#e74c3c',
+        id: 'w-loopback',
+        start: { componentId: 'arduino-uno', pinName: 'GP19' },
+        end: { componentId: 'arduino-uno', pinName: 'GP16' },
+        color: '#ff8800',
       },
       {
         id: 'w-adc',
@@ -5729,7 +5608,7 @@ void loop() {
       },
       {
         id: 'w-gpio',
-        start: { componentId: 'arduino-uno', pinName: 'GP2' },
+        start: { componentId: 'arduino-uno', pinName: 'GP25' },
         end: { componentId: 'r-led-gpio-a', pinName: '1' },
         color: '#00cc00',
       },
@@ -5738,18 +5617,6 @@ void loop() {
         start: { componentId: 'r-led-gpio-a', pinName: '2' },
         end: { componentId: 'led-gpio', pinName: 'A' },
         color: '#e74c3c',
-      },
-      {
-        id: 'w-i2c-gnd',
-        start: { componentId: 'led-i2c', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
-      },
-      {
-        id: 'w-spi-gnd',
-        start: { componentId: 'led-spi', pinName: 'C' },
-        end: { componentId: 'arduino-uno', pinName: 'GND.1' },
-        color: '#000000',
       },
       {
         id: 'w-gpio-gnd',
@@ -8784,13 +8651,13 @@ void loop() {
       },
       {
         id: 'pcs-trig',
-        start: { componentId: 'arduino-uno', pinName: 'GP5' },
+        start: { componentId: 'arduino-uno', pinName: 'GP17' },
         end: { componentId: 'pico-sr1', pinName: 'TRIG' },
         color: '#ff8800',
       },
       {
         id: 'pcs-echo',
-        start: { componentId: 'arduino-uno', pinName: 'GP6' },
+        start: { componentId: 'arduino-uno', pinName: 'GP18' },
         end: { componentId: 'pico-sr1', pinName: 'ECHO' },
         color: '#22cc22',
       },
@@ -8852,7 +8719,7 @@ void loop() {
       },
       {
         id: 'pp-out',
-        start: { componentId: 'arduino-uno', pinName: 'GP4' },
+        start: { componentId: 'arduino-uno', pinName: 'GP16' },
         end: { componentId: 'pico-pir1', pinName: 'OUT' },
         color: '#ffcc00',
       },
@@ -9062,7 +8929,7 @@ void loop() {
       },
       {
         id: 'pj-sel',
-        start: { componentId: 'arduino-uno', pinName: 'GP4' },
+        start: { componentId: 'arduino-uno', pinName: 'GP16' },
         end: { componentId: 'pico-joy1', pinName: 'SEL' },
         color: '#aa44ff',
       },
@@ -9953,74 +9820,68 @@ void loop() {
     id: 'esp32c3-ble-advertise',
     title: 'ESP32-C3 BLE Advertise',
     description:
-      'Initialize BLE 5.0 and start advertising on the ESP32-C3. Note: The ESP32-C3 only supports BLE (no Classic Bluetooth). BLE initialization is detected but actual communication is not emulated.',
+      "A Bluetooth Low Energy server with the core's BLE library (BLE.h): one characteristic that a phone can read and subscribe to. Bluetooth is not simulated: the sketch is for a real ESP32-C3, which has BLE only (no Classic Bluetooth).",
     category: 'communication',
     difficulty: 'intermediate',
     boardType: 'esp32-c3',
     boardFilter: 'esp32-c3',
-    code: `#include <BLEDevice.h>
-#include <BLEServer.h>
-#include <BLEUtils.h>
-#include <BLE2902.h>
+    code: `// ESP32-C3: Bluetooth Low Energy with the core's BLE library (BLE.h)
+// A GATT server with one characteristic that a phone can read and subscribe
+// to: while somebody is subscribed, it is told a new count every two seconds.
+// Bluetooth is not simulated: in the simulator the sketch stops where it turns
+// the radio on. It is here to be flashed to a real board.
 
-#define SERVICE_UUID "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
-#define CHARACTERISTIC_UUID "beb5483e-36e1-4688-b7f5-ea07361b26a8"
+#include <BLE.h>
 
-BLEServer* pServer = nullptr;
-BLECharacteristic* pCharacteristic = nullptr;
-bool deviceConnected = false;
-int counter = 0;
+static const BLEUUID SERVICE_UUID("4fafc201-1fb5-459e-8fcc-c5c9c331914b");
+static const BLEUUID CHARACTERISTIC_UUID("beb5483e-36e1-4688-b7f5-ea07361b26a8");
 
-class MyServerCallbacks : public BLEServerCallbacks {
-  void onConnect(BLEServer* pServer) {
-    deviceConnected = true;
-    Serial.println("BLE client connected!");
-  }
-  void onDisconnect(BLEServer* pServer) {
-    deviceConnected = false;
-    Serial.println("BLE client disconnected");
-    pServer->startAdvertising();
-  }
-};
+BLECharacteristic counterValue;
+uint32_t counter = 0;
+
+void stop(const char *what) {
+  Serial.printf("%s failed\\n", what);
+  while (true) delay(1000);
+}
 
 void setup() {
   Serial.begin(115200);
   delay(1000);
-  Serial.println("ESP32-C3 BLE Advertise Demo");
-  Serial.println("===========================");
-  Serial.println("Note: ESP32-C3 supports BLE 5.0 only (no Classic BT).");
-  Serial.println("BLE init is detected but communication is not emulated.");
-  Serial.println();
+  Serial.println("ESP32-C3 BLE advertise");
 
-  BLEDevice::init("Velxio-ESP32C3");
-  pServer = BLEDevice::createServer();
-  pServer->setCallbacks(new MyServerCallbacks());
+  if (!BLE.begin("Velxio-C3")) stop("BLE.begin");
+  BLEServer server = BLE.createServer();
+  if (!server) stop("createServer");
 
-  BLEService* pService = pServer->createService(SERVICE_UUID);
-  pCharacteristic = pService->createCharacteristic(
-    CHARACTERISTIC_UUID,
-    BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_NOTIFY);
-  pCharacteristic->addDescriptor(new BLE2902());
-  pCharacteristic->setValue("Hello from Velxio C3!");
+  server.onConnect([](BLEServer, const BLEConnInfo &conn) {
+    Serial.printf("client connected: %s\\n", conn.getAddress().toString().c_str());
+  });
+  server.onDisconnect([](BLEServer, const BLEConnInfo &, uint8_t) {
+    Serial.println("client disconnected, advertising again");
+    BLE.startAdvertising();
+  });
 
-  pService->start();
-  BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
-  pAdvertising->addServiceUUID(SERVICE_UUID);
-  pAdvertising->setScanResponse(true);
-  pAdvertising->start();
+  BLEService service = server.createService(SERVICE_UUID);
+  if (!service) stop("createService");
+  counterValue = service.createCharacteristic(CHARACTERISTIC_UUID, BLEProperty::Read | BLEProperty::Notify,
+                                              BLEPermission::ReadOpen);
+  if (!counterValue) stop("createCharacteristic");
+  counterValue.setValue(counter);
+  if (!server.start()) stop("server.start");
 
-  Serial.println("BLE advertising started!");
-  Serial.println("Device name: Velxio-ESP32C3");
-  Serial.printf("Service UUID: %s\\n", SERVICE_UUID);
+  BLEAdvertising advertising = BLE.getAdvertising();
+  advertising.addServiceUUID(SERVICE_UUID);
+  if (!advertising.start()) stop("advertising");
+
+  Serial.printf("advertising as %s\\n", BLE.getDeviceName().c_str());
 }
 
 void loop() {
-  if (deviceConnected) {
+  if (counterValue.getSubscribedCount() > 0) {
     counter++;
-    String value = "Count: " + String(counter);
-    pCharacteristic->setValue(value.c_str());
-    pCharacteristic->notify();
-    Serial.printf("Notified: %s\\n", value.c_str());
+    counterValue.setValue(counter);
+    counterValue.notify();
+    Serial.printf("notified: %lu\\n", (unsigned long)counter);
   }
   delay(2000);
 }
@@ -10196,75 +10057,68 @@ void loop() {
     id: 'esp32-ble-advertise',
     title: 'ESP32 BLE Advertise',
     description:
-      'Initialize BLE and start advertising. Note: BLE initialization is detected but actual BLE communication is not emulated in the current simulator.',
+      "A Bluetooth Low Energy server with the core's BLE library (BLE.h): one characteristic that a phone can read and subscribe to. Bluetooth is not simulated: the sketch is for a real board.",
     category: 'communication',
     difficulty: 'intermediate',
     boardType: 'esp32',
     boardFilter: 'esp32',
-    code: `#include <BLEDevice.h>
-#include <BLEServer.h>
-#include <BLEUtils.h>
-#include <BLE2902.h>
+    code: `// ESP32: Bluetooth Low Energy with the core's BLE library (BLE.h)
+// A GATT server with one characteristic that a phone can read and subscribe
+// to: while somebody is subscribed, it is told a new count every two seconds.
+// Bluetooth is not simulated: in the simulator the sketch stops where it turns
+// the radio on. It is here to be flashed to a real board.
 
-#define SERVICE_UUID "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
-#define CHARACTERISTIC_UUID "beb5483e-36e1-4688-b7f5-ea07361b26a8"
+#include <BLE.h>
 
-BLEServer* pServer = nullptr;
-BLECharacteristic* pCharacteristic = nullptr;
-bool deviceConnected = false;
-int counter = 0;
+static const BLEUUID SERVICE_UUID("4fafc201-1fb5-459e-8fcc-c5c9c331914b");
+static const BLEUUID CHARACTERISTIC_UUID("beb5483e-36e1-4688-b7f5-ea07361b26a8");
 
-class MyServerCallbacks : public BLEServerCallbacks {
-  void onConnect(BLEServer* pServer) {
-    deviceConnected = true;
-    Serial.println("BLE client connected!");
-  }
-  void onDisconnect(BLEServer* pServer) {
-    deviceConnected = false;
-    Serial.println("BLE client disconnected");
-    // Restart advertising
-    pServer->startAdvertising();
-  }
-};
+BLECharacteristic counterValue;
+uint32_t counter = 0;
+
+void stop(const char *what) {
+  Serial.printf("%s failed\\n", what);
+  while (true) delay(1000);
+}
 
 void setup() {
   Serial.begin(115200);
   delay(1000);
-  Serial.println("ESP32 BLE Advertise Demo");
-  Serial.println("========================");
-  Serial.println("Note: BLE init is detected but communication");
-  Serial.println("is not emulated in the simulator.");
-  Serial.println();
+  Serial.println("ESP32 BLE advertise");
 
-  BLEDevice::init("Velxio-ESP32");
-  pServer = BLEDevice::createServer();
-  pServer->setCallbacks(new MyServerCallbacks());
+  if (!BLE.begin("Velxio-ESP32")) stop("BLE.begin");
+  BLEServer server = BLE.createServer();
+  if (!server) stop("createServer");
 
-  BLEService* pService = pServer->createService(SERVICE_UUID);
-  pCharacteristic = pService->createCharacteristic(
-    CHARACTERISTIC_UUID,
-    BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_NOTIFY);
-  pCharacteristic->addDescriptor(new BLE2902());
-  pCharacteristic->setValue("Hello from Velxio!");
+  server.onConnect([](BLEServer, const BLEConnInfo &conn) {
+    Serial.printf("client connected: %s\\n", conn.getAddress().toString().c_str());
+  });
+  server.onDisconnect([](BLEServer, const BLEConnInfo &, uint8_t) {
+    Serial.println("client disconnected, advertising again");
+    BLE.startAdvertising();
+  });
 
-  pService->start();
-  BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
-  pAdvertising->addServiceUUID(SERVICE_UUID);
-  pAdvertising->setScanResponse(true);
-  pAdvertising->start();
+  BLEService service = server.createService(SERVICE_UUID);
+  if (!service) stop("createService");
+  counterValue = service.createCharacteristic(CHARACTERISTIC_UUID, BLEProperty::Read | BLEProperty::Notify,
+                                              BLEPermission::ReadOpen);
+  if (!counterValue) stop("createCharacteristic");
+  counterValue.setValue(counter);
+  if (!server.start()) stop("server.start");
 
-  Serial.println("BLE advertising started!");
-  Serial.println("Device name: Velxio-ESP32");
-  Serial.printf("Service UUID: %s\\n", SERVICE_UUID);
+  BLEAdvertising advertising = BLE.getAdvertising();
+  advertising.addServiceUUID(SERVICE_UUID);
+  if (!advertising.start()) stop("advertising");
+
+  Serial.printf("advertising as %s\\n", BLE.getDeviceName().c_str());
 }
 
 void loop() {
-  if (deviceConnected) {
+  if (counterValue.getSubscribedCount() > 0) {
     counter++;
-    String value = "Count: " + String(counter);
-    pCharacteristic->setValue(value.c_str());
-    pCharacteristic->notify();
-    Serial.printf("Notified: %s\\n", value.c_str());
+    counterValue.setValue(counter);
+    counterValue.notify();
+    Serial.printf("notified: %lu\\n", (unsigned long)counter);
   }
   delay(2000);
 }

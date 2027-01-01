@@ -2,6 +2,7 @@ import { PartSimulationRegistry } from './PartSimulationRegistry';
 import { useElectricalStore } from '../../store/useElectricalStore';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { emitPropertyChange, firstBoardPin } from './partUtils';
+import { userActs } from './userActs';
 import { dipSwitchValues } from '../benchParts';
 import { releaseLineGap, requestLine } from '../line/requestLine';
 import { LED_VISIBLE_BRIGHTNESS, reportLedBurnout, reportLedFault, solvedLedBranch } from './ledBranch';
@@ -454,7 +455,8 @@ PartSimulationRegistry.register('led-bar-graph', {
  *
  * The edges of a click are placed on the GUEST's clock when the board's
  * simulator can place them there (schedulePinChange with the cycle counter
- * and clock it runs on: the AVR, RP2040 and overlay ARM simulators), and
+ * and clock it runs on: the AVR, RP2040 and overlay ARM simulators; the
+ * in-browser ESP32 and STM32 engines offer theirs apart, as linkClock()), and
  * KY040_STEP_MS of guest time apart. They used to be a setTimeout(1) chain:
  * an Uno runs only inside its animation frames, so when both timers fired in
  * the idle gap between two frames (a light frame, a fast machine) the guest
@@ -471,7 +473,9 @@ interface GuestEdgeClock {
 }
 
 function guestEdgeClockOf(simulator: unknown): GuestEdgeClock | null {
-  const s = simulator as Partial<GuestEdgeClock> | null;
+  const link = (simulator as { linkClock?: () => Partial<GuestEdgeClock> | null } | null)?.linkClock;
+  const s =
+    typeof link === 'function' ? link.call(simulator) : (simulator as Partial<GuestEdgeClock> | null);
   if (
     !s ||
     typeof s.schedulePinChange !== 'function' ||
@@ -761,17 +765,17 @@ PartSimulationRegistry.register('rotary-dialer', {
       const firePulse = () => {
         if (i < pulseCount) {
           simulator.setPinState(pulsePin, false); // PULSE LOW
-          setTimeout(() => {
+          userActs.after(() => {
             simulator.setPinState(pulsePin, true); // PULSE HIGH
             i++;
-            setTimeout(firePulse, 60);
+            userActs.after(firePulse, 60);
           }, 60);
         } else {
           simulator.setPinState(dialPin, true); // DIAL HIGH = done
           console.log(`[RotaryDialer] dialed ${digit}`);
         }
       };
-      setTimeout(firePulse, 100);
+      userActs.after(firePulse, 100);
     };
 
     element.addEventListener('dial-start', onDialStart);

@@ -1,13 +1,14 @@
-// Per-board ESP32 build options, mirroring the Arduino IDE Tools menu.
+// Per-board build options, mirroring the Arduino IDE Tools menu.
 // Values get serialised inside the board entry of `boards_json` (no DB
-// migration). The backend translates them into sdkconfig knobs and a
-// generated partitions.csv at compile time.
+// migration). For an ESP32 the backend translates them into sdkconfig knobs
+// and a generated partitions.csv at compile time, for an STM32 into the menu
+// options of its FQBN.
 //
-// Non-ESP32 boards (AVR / RP2040 / Pi3) leave these undefined — the
-// modal isn't exposed there.
+// The other boards (AVR / RP2040 / Pi3) leave these undefined — there is no
+// dialog for them.
 
 import type { BoardKind } from './board';
-import { getProBoard } from '../lib/proBoardRegistry';
+import { getProBoard, type ProBoardDef } from '../lib/proBoardRegistry';
 
 export type ESP32PartitionScheme =
   | 'default'           // 1.2MB APP / 1.5MB SPIFFS (OTA)
@@ -25,7 +26,12 @@ export type ESP32FlashMode = 'qio' | 'dio' | 'qout' | 'dout';
 export type ESP32FlashSize = '4MB' | '8MB' | '16MB';
 export type ESP32FlashFreq = '80' | '40';
 export type ESP32PsramMode = 'disabled' | 'enabled' | 'opi';
-export type ESP32CoreDebugLevel = 'none' | 'error' | 'warn' | 'info' | 'debug' | 'verbose';
+/**
+ * `off` is the menu's "None": no message of the core is in the program. `none`
+ * is what projects saved while the menu did nothing and every build was Error;
+ * it is read as "not chosen", here and by the server (_normalize_options).
+ */
+export type ESP32CoreDebugLevel = 'off' | 'none' | 'error' | 'warn' | 'info' | 'debug' | 'verbose';
 export type ESP32CoreSelect = 0 | 1;
 
 export interface ESP32BoardOptions {
@@ -40,6 +46,16 @@ export interface ESP32BoardOptions {
   eventsRunOnCore: ESP32CoreSelect;
   arduinoRunsOnCore: ESP32CoreSelect;
 }
+
+/** The STM32 core's `usb` menu: what a sketch has on the chip's own USB. */
+export type Stm32UsbOption = 'none' | 'CDCgen' | 'CDC' | 'HID';
+
+/** Without a choice the build goes by what the sketch uses (backend, stm32_fqbn_with_options). */
+export interface Stm32BoardOptions {
+  usb?: Stm32UsbOption;
+}
+
+export type BoardOptions = ESP32BoardOptions | Stm32BoardOptions;
 
 // One uploaded file destined for the SPIFFS partition. `contentB64` is a
 // raw base64 of the file bytes (no data: prefix). Used for both UI display
@@ -61,7 +77,7 @@ export const DEFAULT_ESP32_OPTIONS: ESP32BoardOptions = {
   flashSize: '4MB',
   flashFreqMHz: '40',
   psram: 'disabled',
-  coreDebugLevel: 'none',
+  coreDebugLevel: 'error',
   eraseFlashOnUpload: false,
   eventsRunOnCore: 1,
   arduinoRunsOnCore: 1,
@@ -94,7 +110,7 @@ function proEsp32Family(kind: BoardKind): ProEsp32Family | null {
   return (getProBoard(kind)?.esp32Family as ProEsp32Family | undefined) ?? null;
 }
 
-type ProEsp32Family = 'esp32' | 'esp32-s3' | 'esp32-c3' | 'esp32-c6' | 'esp32-p4' | 'esp32-c5';
+type ProEsp32Family = NonNullable<ProBoardDef['esp32Family']>;
 
 /**
  * The Espressif chip a board kind carries, or null for a board that is not an
@@ -121,6 +137,7 @@ export function isEsp32Family(kind: BoardKind): boolean {
 // PSRAM availability by family:
 //   - Classic ESP32: optional, "enabled" only
 //   - ESP32-S3: optional, "enabled" or "opi" (octal)
+//   - ESP32-S31: in the package, octal
 //   - ESP32-C3: no PSRAM support at all — section hidden in UI
 export function boardSupportsPsram(kind: BoardKind): boolean {
   const pro = proEsp32Family(kind);
@@ -129,7 +146,8 @@ export function boardSupportsPsram(kind: BoardKind): boolean {
 }
 
 export function boardSupportsOpiPsram(kind: BoardKind): boolean {
-  return ESP32_S3_KINDS.has(kind) || proEsp32Family(kind) === 'esp32-s3';
+  const chip = esp32ChipOf(kind);
+  return chip === 'esp32-s3' || chip === 'esp32-s31';
 }
 
 /**
@@ -142,8 +160,13 @@ export function maxCpuFreqMHz(kind: BoardKind): ESP32CpuFreq {
   return chip === 'esp32-c3' || chip === 'esp32-c6' ? 160 : 240;
 }
 
-/** The CPU frequencies to offer for this board: the chip's own, no faster. */
+/**
+ * The CPU frequencies to offer for this board: the chip's own, no faster. None
+ * for an ESP32-S31, which the Arduino core runs at 320 MHz and shows no such
+ * menu for.
+ */
 export function cpuFreqOptionsFor(kind: BoardKind): { value: ESP32CpuFreq; label: string }[] {
+  if (esp32ChipOf(kind) === 'esp32-s31') return [];
   const max = maxCpuFreqMHz(kind);
   return CPU_FREQ_OPTIONS.filter((o) => o.value <= max);
 }
@@ -151,7 +174,8 @@ export function cpuFreqOptionsFor(kind: BoardKind): { value: ESP32CpuFreq; label
 /**
  * Whether the chip has two cores, so "Events Run On" and "Arduino Runs On"
  * mean something. The classic ESP32, the S3 and the P4 do; the C3, C6 and C5
- * have one core and the Arduino IDE shows them no such menu.
+ * have one core and the Arduino IDE shows them no such menu. The S31 has two,
+ * and no such menu either.
  */
 export function boardHasCoreSelection(kind: BoardKind): boolean {
   const chip = esp32ChipOf(kind);
@@ -193,6 +217,8 @@ export function implicitBoardOptions(kind: BoardKind): Partial<ESP32BoardOptions
   const opts: Partial<ESP32BoardOptions> = { ...born };
   if (opts.psram && !boardSupportsPsram(kind)) opts.psram = 'disabled';
   if (opts.psram === 'opi' && !boardSupportsOpiPsram(kind)) opts.psram = 'enabled';
+  // A saved 'none' never had an effect: the build was Error, and is.
+  if (opts.coreDebugLevel === 'none') opts.coreDebugLevel = 'error';
   return opts;
 }
 
@@ -217,7 +243,7 @@ export const BUILD_DEFAULT_ESP32_OPTIONS: ESP32BoardOptions = {
  *  2. over the server's defaults (BUILD_DEFAULT_ESP32_OPTIONS);
  *  3. then the server's per-chip rules (_normalize_options): no PSRAM on the
  *     C3, C6 and C5, PSRAM on by default on the P4, the CPU at most 160 MHz
- *     on the C3 and C6, octal PSRAM only on the S3.
+ *     on the C3 and C6, octal PSRAM only on the S3 and the S31.
  *
  * What the flash dialog shows and the Board Options modal opens with, so
  * neither says something the build will not do.
@@ -232,7 +258,9 @@ export function effectiveBoardOptions(
   if (chip === 'esp32-c3' || chip === 'esp32-c6' || chip === 'esp32-c5') opts.psram = 'disabled';
   if (chip === 'esp32-p4' && !('psram' in declared)) opts.psram = 'enabled';
   if (opts.cpuFreqMHz > maxCpuFreqMHz(kind)) opts.cpuFreqMHz = maxCpuFreqMHz(kind);
-  if (opts.psram === 'opi' && chip !== 'esp32-s3') opts.psram = 'enabled';
+  if (opts.psram === 'opi' && !boardSupportsOpiPsram(kind)) opts.psram = 'enabled';
+  // A saved 'none' never had an effect: the build was Error, and is.
+  if (opts.coreDebugLevel === 'none') opts.coreDebugLevel = 'error';
   return opts;
 }
 
@@ -371,7 +399,7 @@ export const FLASH_FREQ_OPTIONS: { value: ESP32FlashFreq; label: string }[] = [
 ];
 
 export const DEBUG_LEVEL_OPTIONS: { value: ESP32CoreDebugLevel; label: string }[] = [
-  { value: 'none', label: 'None' },
+  { value: 'off', label: 'None' },
   { value: 'error', label: 'Error' },
   { value: 'warn', label: 'Warn' },
   { value: 'info', label: 'Info' },

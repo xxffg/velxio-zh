@@ -245,13 +245,17 @@ const ESP32_PIN_MAP: Record<string, number> = {
 const ESP32_UART0_PADS: Record<string, { TX: number; RX: number }> = {
   esp32: { TX: 1, RX: 3 },
   'esp32-s3': { TX: 43, RX: 44 },
+  'esp32-s31': { TX: 58, RX: 59 },
   'esp32-c3': { TX: 21, RX: 20 },
 };
+
+/** An S3 board of our own, or a copy of one, by its id: 'esp32-s31' begins like it and is another chip. */
+const isEsp32S3Id = (boardId: string): boolean => /^esp32-s3(?!\d)/.test(boardId);
 
 function esp32Uart0Pad(boardId: string, pad: 'TX' | 'RX'): number | null {
   const family =
     getProBoard(boardId)?.esp32Family ??
-    (boardId.startsWith('esp32-s3')
+    (isEsp32S3Id(boardId)
       ? 'esp32-s3'
       : boardId.startsWith('esp32-c3') || boardId === 'aitewinrobot-esp32c3-supermini'
         ? 'esp32-c3'
@@ -310,7 +314,10 @@ export const BOARD_COMPONENT_IDS = [
 ];
 
 /**
- * Check whether a componentId represents a board (not an external component).
+ * Check whether a componentId represents a board (not an external component),
+ * going by the id alone. Where the project's boards are at hand, look the id
+ * up there first: what that list holds is a board whatever its id, and the
+ * agent places boards with ids that say nothing.
  */
 export function isBoardComponent(componentId: string): boolean {
   if (BOARD_COMPONENT_IDS.some((id) => componentId === id || componentId.startsWith(id))) {
@@ -319,8 +326,21 @@ export function isBoardComponent(componentId: string): boolean {
   // Overlay-registered boards (proBoardRegistry) are boards too — recognized
   // without listing their closed names in the OSS array. This is what lets a
   // wire to a pro board's Dx pad resolve through boardPinToNumber (which also
-  // consults the pro def), fixing the "wire to D2 does nothing" case.
-  return getProBoard(componentId) !== undefined;
+  // consults the pro def), fixing the "wire to D2 does nothing" case. The full
+  // id goes first: a kind can end in digits itself, as a copy's id does.
+  return (
+    getProBoard(componentId) !== undefined ||
+    getProBoard(withoutCopyNumber(componentId)) !== undefined
+  );
+}
+
+/**
+ * The kind in the id of a second or later board of it: the store numbers those
+ * '<kind>-2', '<kind>-3' (addBoard), and the first one has the bare kind. An
+ * id with no number at its end comes back as it is.
+ */
+export function withoutCopyNumber(boardId: string): string {
+  return boardId.replace(/-\d+$/, '');
 }
 
 /**
@@ -474,7 +494,7 @@ export function boardPinToNumber(boardId: string, pinName: string): number | nul
     // classic ESP32 tops out at GPIO39, the S3 at GPIO48. A shared 39
     // rejected the S3 DevKitC's 40/41/42/45/46/47/48 pads, so seven pads
     // on that board resolved to null and a wire to them did nothing.
-    const maxGpio = boardId.startsWith('esp32-s3') ? 48 : 39;
+    const maxGpio = isEsp32S3Id(boardId) ? 48 : 39;
     const num = parseInt(pinName, 10);
     if (!isNaN(num) && num >= 0 && num <= maxGpio) return num;
     if (pinName === 'TX' || pinName === 'RX') return esp32Uart0Pad(boardId, pinName);
@@ -599,16 +619,19 @@ export function boardPinToNumber(boardId: string, pinName: string): number | nul
   // backend (hw/arm/stm32_picsimlab.c) and Stm32Bridge.stm32PinNameToLinear.
   // PA0..PA15=0..15, PB0..PB15=16..31, PC13..PC15=44..47.
   if (boardId === 'stm32-bluepill' || boardId.startsWith('stm32-')) {
-    // Power / reset pins — not GPIOs.
+    // Power / reset pins — not GPIOs. NRST.1 is the Olimex's second reset
+    // pad (its JTAG box), IOREF the Netduinos' I/O reference.
     if (
       pinName.startsWith('GND') || pinName.startsWith('3V3') ||
       pinName.startsWith('3.3V') || pinName.startsWith('5V') ||
-      pinName === 'VBAT' || pinName === 'VB' || pinName === 'NRST' ||
-      pinName === 'RST'
+      pinName === 'VBAT' || pinName === 'VB' || /^NRST(\.\d+)?$/.test(pinName) ||
+      pinName === 'RST' || pinName === 'VIN' || pinName === 'VDDA' ||
+      pinName === 'AGND' || pinName === 'BOOT0' || pinName === 'IOREF'
     ) {
       return -1;
     }
-    const m = /^P([A-G])(\d{1,2})$/.exec(pinName);
+    // 'PA5.1' is PA5 again, on a second header (pinsOf names repeats so).
+    const m = /^P([A-I])(\d{1,2})(?:\.\d+)?$/.exec(pinName);
     if (m) {
       const port = m[1].charCodeAt(0) - 'A'.charCodeAt(0); // A=0,B=1,C=2,...
       const pin = parseInt(m[2], 10);
