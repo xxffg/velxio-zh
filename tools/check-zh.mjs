@@ -29,7 +29,19 @@ const STRICT_IDENTICAL = argv.includes('--strict-identical');
 const JSON_OUT = getArg('--json', null);
 
 const LOCALES = path.join(ROOT, 'frontend/src/i18n/locales');
-const FILES = ['common', 'common2', 'docs', 'docs2', 'releases', 'seo', 'seo2', 'seo3', 'seo4'];
+// 语言包文件列表从上游 en/ 目录实时发现：上游会增删命名空间
+// （2026-12 之后 docs/seo/releases 被合并掉了，只剩 common/common2），
+// 写死列表会直接 ENOENT 让发版失败。
+function listNamespaces() {
+  const dir = path.join(LOCALES, 'en');
+  if (!fs.existsSync(dir)) throw new Error(`找不到 ${dir}，先跑 apply-zh.mjs`);
+  return fs
+    .readdirSync(dir)
+    .filter((n) => n.endsWith('.json'))
+    .map((n) => n.slice(0, -'.json'.length))
+    .sort();
+}
+const FILES = listNamespaces();
 
 // 品牌、技术词、代码片段：英文原样是正确译法
 const KEEP_AS_IS = [
@@ -55,9 +67,13 @@ function placeholders(s) {
   return out.sort();
 }
 
-function load(file) {
+function load(file, optional = false) {
   const p = path.join(LOCALES, file);
-  if (!fs.existsSync(p)) throw new Error(`找不到 ${p}，先跑 apply-zh.mjs`);
+  if (!fs.existsSync(p)) {
+    // 新增命名空间时 zh-cn 可能还没有对应文件，按「整份缺失」报告，不崩
+    if (optional) return {};
+    throw new Error(`找不到 ${p}，先跑 apply-zh.mjs`);
+  }
   return JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
 }
 
@@ -75,7 +91,7 @@ let totalZh = 0;
 
 for (const f of FILES) {
   const en = flatten(load(`en/${f}.json`));
-  const zh = flatten(load(`zh-cn/${f}.json`));
+  const zh = flatten(load(`zh-cn/${f}.json`, true));
   const enKeys = Object.keys(en);
   const zhKeys = Object.keys(zh);
   totalEn += enKeys.length;

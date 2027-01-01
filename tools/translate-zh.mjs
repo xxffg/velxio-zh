@@ -31,7 +31,12 @@ const LIMIT = Number(getArg('--limit', '200'));
 const OUT = path.resolve(ROOT, getArg('--out', 'zh/locale-zh-cn.auto.json'));
 
 const LOCALES = path.join(ROOT, 'frontend/src/i18n/locales');
-const FILES = ['common', 'common2', 'docs', 'docs2', 'releases', 'seo', 'seo2', 'seo3', 'seo4'];
+// 从上游 en/ 实时发现命名空间，不写死（上游会增删文件）
+const FILES = fs
+  .readdirSync(path.join(LOCALES, 'en'))
+  .filter((n) => n.endsWith('.json'))
+  .map((n) => n.slice(0, -'.json'.length))
+  .sort();
 const GLOSSARY = {
   board: '开发板',
   sketch: '草稿',
@@ -191,7 +196,9 @@ async function main() {
       }
       console.log(`  ${f}: ${Math.min(i + 30, keys.length)}/${keys.length}`);
     }
-    if (Object.keys(translated).length) patch.files[f] = unflatten(translated);
+    // 补丁的键是文件名（common2.json），不是命名空间（common2）——
+    // apply-zh.mjs 直接拿它拼 locales/zh-cn/<file> 的路径。
+    if (Object.keys(translated).length) patch.files[`${f}.json`] = unflatten(translated);
   }
 
   if (!DRY) fs.writeFileSync(OUT, JSON.stringify(patch, null, 2) + '\n', 'utf8');
@@ -200,8 +207,8 @@ async function main() {
   if (MERGE) {
     const patchFile = path.join(ROOT, 'zh/locale-zh-cn.patch.json');
     const base = JSON.parse(fs.readFileSync(patchFile, 'utf8'));
-    for (const [f, body] of Object.entries(patch.files)) {
-      base.files[f] = deepMerge(base.files[f] || {}, body);
+    for (const [file, body] of Object.entries(patch.files)) {
+      base.files[file] = deepMerge(base.files[file] || {}, body);
     }
     if (!DRY) fs.writeFileSync(patchFile, JSON.stringify(base, null, 2) + '\n', 'utf8');
     console.log('[translate-zh] 已合并进 zh/locale-zh-cn.patch.json');
